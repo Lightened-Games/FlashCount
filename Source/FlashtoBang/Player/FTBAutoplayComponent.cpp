@@ -103,11 +103,16 @@ void UFTBAutoplayComponent::HandleFlash(const FFTBFlashEvent& Flash)
 	{
 		return;
 	}
-	for (const FVector& W : KnownWrecks)
+	// A burning wreck's cook-off is told apart by its look (no gun flash, fire at a known wreck), not by distance: the
+	// old 50 m radius also threw away the last live tank's shots as it drove past the wrecks (2026-11-22 take: 30 s stall).
+	if (Flash.Kind == EFTBFlashKind::CookOff)
 	{
-		if (FVector::Dist2D(W, Flash.Location) < WreckIgnoreRadiusM * 100.0f)
+		for (const FVector& W : KnownWrecks)
 		{
-			return;
+			if (FVector::Dist2D(W, Flash.Location) < WreckIgnoreRadiusM * 100.0f)
+			{
+				return;
+			}
 		}
 	}
 	const APawn* Pawn = Cast<AController>(GetOwner())->GetPawn();
@@ -137,6 +142,27 @@ void UFTBAutoplayComponent::HandleFlash(const FFTBFlashEvent& Flash)
 
 void UFTBAutoplayComponent::HandleBoom(const FFTBFlashEvent& Flash)
 {
+	// Smoke hides the flash: after HiddenBeforeMove such booms in a row, change post for a clear line of sight
+	// (the game's own lesson: "smoke is hiding it" -> move).
+	if (bEnabled && !bPassive && !Flash.bVisible && Flash.Kind == EFTBFlashKind::Muzzle)
+	{
+		++HiddenStreak;
+		IFTBObserver* O = Observer();
+		// Not while a shell is still in the air: its own boom may finish the round (a wasted move just before the win).
+		const APawn* BoomPawn = Cast<AController>(GetOwner())->GetPawn();
+		const UFTBArtilleryComponent* BoomArt = BoomPawn ? BoomPawn->FindComponentByClass<UFTBArtilleryComponent>() : nullptr;
+		const bool bShellUp = BoomArt && BoomArt->NumInFlight() > 0;
+		if (HiddenStreak >= HiddenBeforeMove && !bShellUp && Phase == EFTBBotPhase::Idle && O && !O->Obs_IsRunning() && !bNeverRelocate)
+		{
+			const int32 Next = PickPost();
+			if (Next != INDEX_NONE && O->Obs_RunToPost(Next))
+			{
+				UE_LOG(LogFTB, Log, TEXT("[FTB] Bot: %d booms hidden by smoke, moving to post %d"), HiddenStreak, Next);
+				HiddenStreak = 0;
+				SetPhase(EFTBBotPhase::Running);
+			}
+		}
+	}
 	if (!bEnabled || Phase != EFTBBotPhase::Timing || Flash.Id != TargetFlash.Id)
 	{
 		return;
@@ -158,6 +184,7 @@ void UFTBAutoplayComponent::HandleFix(const FFTBFix& Fix)
 		return;
 	}
 	CurrentFix = Fix;
+	HiddenStreak = 0;
 	AimHold = 0.0f;
 	++FlashesTimed;
 	SetPhase(EFTBBotPhase::Aiming);

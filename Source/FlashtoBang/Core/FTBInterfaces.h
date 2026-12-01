@@ -80,6 +80,9 @@ public:
 	/** Wreck locations the observer has seen die (for markers and the bot). */
 	virtual void FTB_GetWrecks(TArray<FVector>& Out) const = 0;
 	virtual bool FTB_IsCountdownLocked() const = 0;
+	/** Observer health (hits left) and its maximum. */
+	virtual int32 FTB_GetHealth() const = 0;
+	virtual int32 FTB_GetMaxHealth() const = 0;
 };
 
 /** The spotter on the hill. The controller, HUD and autoplay bot drive it through this. */

@@ -8,6 +8,7 @@
 #include "HAL/FileManager.h"
 #include "Misc/Paths.h"
 #include "ProceduralMeshComponent.h"
+#include "Engine/StaticMesh.h"
 
 using namespace FTBMesh;
 
@@ -38,6 +39,10 @@ AFTBWorldBuilder::AFTBWorldBuilder()
 	FoliageMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("Foliage"));
 	FoliageMesh->SetupAttachment(RootComponent);
 	FoliageMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	FarFoliageMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("FarFoliage"));
+	FarFoliageMesh->SetupAttachment(RootComponent);
+	FarFoliageMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	FarFoliageMesh->SetCastShadow(false);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -202,7 +207,9 @@ bool AFTBWorldBuilder::BlocksSightline(const FVector2D& PM, float BandM, const F
 void AFTBWorldBuilder::BuildRiverBanks(const FFTBTerrainParams& T, const FFTBRoadPath& Road, FFTBMeshSet& Set, FFTBMeshSet& Foliage, FRandomStream& Rng) const
 {
 	// A muddy margin where water meets grass (sloping strip on each bank) and reed clumps along it.
-	FFTBMeshData& D = Get(Set, EFTBMat::Mud);
+	// G3 pass 5 (reviewer: "thin red lines cross the field near the road"): the red-brown road mud made the far bank a
+	// ruled red line at grazing angles; the banks use the duller plough soil.
+	FFTBMeshData& D = Get(Set, EFTBMat::FieldPlough);
 	const float Inner = T.RiverHalfWidthM * 1.45f;
 	const float Outer = T.RiverHalfWidthM * 1.45f + BankWidthM;
 	for (int32 Side = -1; Side <= 1; Side += 2)
@@ -282,13 +289,56 @@ void AFTBWorldBuilder::BuildChurch(FFTBMeshSet& Set, const FVector& G)
 		for (int32 Sy = -1; Sy <= 1; Sy += 2)
 		{
 			AddBox(Stone, FTransform(M(Sx * 2.75f, Sy * 2.75f, 20.0f)) * O, M(0.3f, 0.3f, 2.2f), 4.0f, UV);
+			// G3 pass 6 (church is a key asset; the near pier read as a dark plain block): pale long-and-short quoins
+			// proud of each pier, alternating faces, so the corner catches the light and reads as dressed masonry.
+			for (int32 Q = 0; Q < 8; ++Q)
+			{
+				const bool bLong = Q % 2 == 0;
+				const FVector Half = bLong ? M(0.34f, 0.2f, 0.135f) : M(0.2f, 0.34f, 0.135f);
+				AddBox(Get(Set, EFTBMat::StonePale), FTransform(M(Sx * 2.75f + (bLong ? 0.0f : Sx * 0.02f), Sy * 2.75f + (bLong ? Sy * 0.02f : 0.0f), 18.1f + Q * 0.55f)) * O, Half, 1.5f, UV);
+			}
 		}
+	}
+	// A projecting string course round the belfry floor line, under the parapet.
+	for (int32 Side = 0; Side < 4; ++Side)
+	{
+		AddBox(Get(Set, EFTBMat::StonePale), FTransform(M(2.75f, 0, 17.83f)) * FTransform(FRotator(0, Side * 90.0f, 0)) * O, M(0.4f, 3.1f, 0.09f), 2.0f, UV);
 	}
 	for (int32 Side = 0; Side < 4; ++Side)
 	{
 		const float Yaw = Side * 90.0f;
 		const FTransform R(FRotator(0, Yaw, 0));
-		AddBox(Stone, FTransform(M(2.75f, 0, 18.18f)) * R * O, M(0.2f, 2.3f, 0.26f), 3.0f, UV);   // parapet (low: the view is over it)
+		// Parapet (G3 2026-11-21: the old 0.26 m brick strip read as stray paving): a 0.64 m sill wall between the piers
+		// with a pale overhanging coping stone, so it reads as the tower's own parapet. Its top is 0.96 m under the eye.
+		AddBox(Stone, FTransform(M(2.75f, 0, 18.25f)) * R * O, M(0.22f, 2.45f, 0.37f), 3.0f, UV);
+		// Pass 7 (G3: belfry 36/45, "add parapet detail and weathering, break up the tiling, add a front coping"): the
+		// coping is five separate dressed stones per side, each a touch out of true, with a drip moulding on the outer face
+		// and a stone spout at each end; the sill under it is built of ashlar blocks of mixed length and texture scale.
+		FRandomStream Wear(1207 + Side);
+		for (int32 C = 0; C < 5; ++C)
+		{
+			const float Y0 = -2.45f + C * 0.98f + 0.012f, Y1 = Y0 + 0.956f;
+			AddBox(Get(Set, EFTBMat::StonePale), FTransform(FRotator(Wear.FRandRange(-1.0f, 1.0f), 0, Wear.FRandRange(-1.2f, 1.2f)), M(2.75f + Wear.FRandRange(-0.015f, 0.015f), (Y0 + Y1) * 0.5f, 18.66f + Wear.FRandRange(-0.012f, 0.008f))) * R * O,
+				M(0.34f, (Y1 - Y0) * 0.5f, 0.08f), 2.5f, Wear.FRandRange(1.1f, 1.7f));
+		}
+		AddBox(Get(Set, EFTBMat::StonePale), FTransform(M(3.1f, 0, 18.55f)) * R * O, M(0.035f, 2.45f, 0.035f), 1.5f, 1.3f);   // drip moulding
+		for (float Y = -2.45f; Y < 2.4f;)
+		{
+			const float L = FMath::Min(Wear.FRandRange(0.55f, 1.15f), 2.45f - Y);
+			const float Course = Wear.FRand() < 0.5f ? 0.0f : 0.006f;
+			AddBox(Stone, FTransform(M(2.75f + 0.225f + Course, Y + L * 0.5f, 18.25f)) * R * O, M(0.006f, L * 0.5f - 0.008f, 0.36f), 0.5f, Wear.FRandRange(0.65f, 1.0f));
+			Y += L;
+		}
+		for (int32 End = -1; End <= 1; End += 2)
+		{
+			AddBox(Get(Set, EFTBMat::StonePale), FTransform(M(3.25f, End * 2.3f, 18.0f)) * R * O, M(0.42f, 0.09f, 0.08f), 1.5f, 1.4f);   // spout
+		}
+		// Two short merlons at the ends frame the view without crossing its centre.
+		for (int32 Mer = -1; Mer <= 1; Mer += 2)
+		{
+			AddBox(Stone, FTransform(M(2.75f, Mer * 2.05f, 18.98f)) * R * O, M(0.24f, 0.36f, 0.24f), 3.0f, UV);
+			AddBox(Get(Set, EFTBMat::StonePale), FTransform(M(2.75f, Mer * 2.05f, 19.26f)) * R * O, M(0.3f, 0.42f, 0.05f), 2.0f, UV);
+		}
 		AddBox(Stone, FTransform(M(2.75f, 0, 22.3f)) * R * O, M(0.3f, 3.0f, 0.22f), 3.0f, UV);    // lintel
 	}
 	AddBox(Wood, FTransform(M(0, 0, 17.92f)) * O, M(2.4f, 2.4f, 0.06f), 1.0f, UV);                // belfry floor boards
@@ -376,7 +426,6 @@ void AFTBWorldBuilder::BuildHaystack(FFTBMeshSet& Set, const FVector& G, FRandom
 
 void AFTBWorldBuilder::BuildRidgePost(FFTBMeshSet& Set, const FVector& G, FRandomStream& Rng)
 {
-	FFTBMeshData& Rock = Get(Set, EFTBMat::Rock);
 	FFTBMeshData& Bags = Get(Set, EFTBMat::Sandbag);
 	FFTBMeshData& Wood = Get(Set, EFTBMat::PlanksDark);
 	const FTransform O(G);
@@ -386,11 +435,20 @@ void AFTBWorldBuilder::BuildRidgePost(FFTBMeshSet& Set, const FVector& G, FRando
 		const float A = K * 40.0f + Rng.FRandRange(-12, 12);
 		const float R = (K % 3 == 0) ? 520.0f : 380.0f + Rng.FRandRange(0, 200);
 		const FVector P = FRotator(0, A, 0).RotateVector(FVector(R, 0, 0));
-		const FVector Size(Rng.FRandRange(120, 260), Rng.FRandRange(100, 220), Rng.FRandRange(70, 160));
-		// Keep the view north open: no tall boulders in the front arc.
-		const bool bFront = FMath::Abs(FRotator::NormalizeAxis(A - 90.0f)) < 55.0f;
-		const float ZScale = bFront ? 0.45f : 1.0f;
-		AddBox(Rock, FTransform(FRotator(Rng.FRandRange(-14, 14), A, Rng.FRandRange(-14, 14)), P + FVector(0, 0, Size.Z * 0.3f * ZScale)) * O, FVector(Size.X, Size.Y, Size.Z * ZScale), 40.0f, 0.6f);
+		const FVector Size(Rng.FRandRange(70, 150), Rng.FRandRange(60, 130), Rng.FRandRange(50, 120));
+		// Keep the whole forward view open (user, 2026-11-19: big dark blocks filled the ridge view): no boulders in the
+		// front half; the rest are smaller and sit behind and beside the observer.
+		const bool bFront = FMath::Abs(FRotator::NormalizeAxis(A - 95.0f)) < 85.0f;
+		if (bFront)
+		{
+			continue;
+		}
+		// The back boulders are scanned CC0 rocks now (FTBWorldDressing.cpp, 2026-11-21: box stones read as crates);
+		// the draws stay so the seeded layout of everything built after the posts is unchanged.
+		Rng.FRandRange(-14, 14);
+		Rng.FRandRange(-14, 14);
+		(void)P;
+		(void)Size;
 	}
 	// Sandbag crescent in front (north), low enough to look over lying down.
 	for (int32 Row = 0; Row < 2; ++Row)
@@ -402,9 +460,8 @@ void AFTBWorldBuilder::BuildRidgePost(FFTBMeshSet& Set, const FVector& G, FRando
 			AddBox(Bags, FTransform(FRotator(0, A + 90.0f, Rng.FRandRange(-3, 3)), P + FVector(0, 0, 18 + Row * 30)) * O, FVector(30, 20, 15), 9.0f, 1.2f);
 		}
 	}
-	// A broken fence post and a field telephone crate.
+	// A broken fence post (the radio, crate and jerrycan are scanned props, FTBWorldDressing.cpp).
 	AddBox(Wood, FTransform(FRotator(6, 0, -4), FVector(-160, -120, 70)) * O, FVector(8, 8, 70), 2.0f, 1.0f);
-	AddBox(Wood, FTransform(FVector(-60, -80, 15)) * O, FVector(22, 16, 15), 3.0f, 1.0f);
 }
 
 void AFTBWorldBuilder::BuildHouse(FFTBMeshSet& Set, const FVector& G, float Yaw, const FVector& S, EFTBMat Wall, EFTBMat RoofMat)
@@ -499,18 +556,80 @@ void AFTBWorldBuilder::AddTree(FFTBMeshSet& Set, const FVector& G, float HeightM
 	const float H = HeightM * 100.0f * Rng.FRandRange(0.92f, 1.08f);
 	// Square atlas cells (2026-11-17, T_FTB_Foliage 4096: baked CC0 Poly Haven trees, conifer included): square cards,
 	// so every baked tree keeps its real proportions.
-	const float W = H * Rng.FRandRange(0.9f, 1.1f);
+	// G3 (2026-11-21, "near-identical conifer cards"): each tree gets its own width (slim spire to broad crown) and a
+	// random mirror, and a third of the conifers grow a younger second stem beside them, so no two silhouettes repeat.
+	const float W = H * (bConifer ? Rng.FRandRange(0.62f, 1.12f) : Rng.FRandRange(0.82f, 1.2f));
 	const float Yaw = Rng.FRandRange(0.0f, 180.0f);
-	const FVector2D UVMin = bConifer ? FVector2D(0.0f, 0.0f) : (LeafMat == EFTBMat::Bush ? FVector2D(0.5f, 0.0f) : FVector2D(0.0f, 0.5f));
-	const FVector2D UVMax = UVMin + FVector2D(0.5f, 0.5f);
+	FVector2D UVMin = bConifer ? FVector2D(0.0f, 0.0f) : (LeafMat == EFTBMat::Bush ? FVector2D(0.5f, 0.0f) : FVector2D(0.0f, 0.5f));
+	FVector2D UVMax = UVMin + FVector2D(0.5f, 0.5f);
+	if (Rng.FRand() < 0.5f) { Swap(UVMin.X, UVMax.X); }
 	// Four crossed cards on one base (the baked trees carry their own trunk, so no offset inner set any more).
 	for (int32 K = 0; K < 4; ++K)
 	{
 		AddCard(Leaves, G - FVector(0, 0, 40), W, H, Yaw + K * 45.0f, UVMin, UVMax);
 	}
+	if (bConifer && Rng.FRand() < 0.33f)
+	{
+		const float H2 = H * Rng.FRandRange(0.45f, 0.7f);
+		const FVector Off = FRotator(0, Rng.FRandRange(0.0f, 360.0f), 0).RotateVector(FVector(W * 0.35f, 0, 0));
+		for (int32 K = 0; K < 2; ++K)
+		{
+			AddCard(Leaves, G + Off - FVector(0, 0, 40), H2 * Rng.FRandRange(0.6f, 0.9f), H2, Yaw + 20.0f + K * 90.0f, FVector2D(UVMax.X, UVMin.Y), FVector2D(UVMin.X, UVMax.Y));
+		}
+	}
 	if (bTrunk && bConifer)
 	{
 		AddCylinder(Get(Set, EFTBMat::PlanksDark), FTransform(G + FVector(0, 0, H * 0.2f)), H * 0.022f, H * 0.2f, 10, false, H * 0.012f, 1.0f);
+	}
+}
+
+void AFTBWorldBuilder::Tree(FFTBMeshSet& Set, const FVector& G, float HeightM, bool bConifer, bool bTrunk, FRandomStream& Rng)
+{
+	// Pass 7 (user 2026-11-21: "the trees and grass looks very bad"): inside binocular range every tree is a scanned
+	// Poly Haven CC0 tree (Nanite, voxelised foliage at distance, coverage-preserving alpha mips), 6 species mixed.
+	const FVector2D PM(G.X * 0.01f, G.Y * 0.01f);
+	float Nearest = 1e9f;
+	for (const FFTBPostRow& Post : PostRows) { Nearest = FMath::Min(Nearest, FVector2D::Distance(PM, Post.LocationM)); }
+	if (!TerrainForTrees || Nearest > Tree3DRangeM)
+	{
+		AddTree(Set, G, HeightM, bConifer, bTrunk, Rng);
+		++TreeCards;
+		return;
+	}
+	static const TCHAR* Conifers[] = { TEXT("SM_FTB_FirTree_0"), TEXT("SM_FTB_FirTree_1"), TEXT("SM_FTB_FirTree_2"), TEXT("SM_FTB_Pine_0"), TEXT("SM_FTB_Pine_1"), TEXT("SM_FTB_Pine_2"), TEXT("SM_FTB_Fir_0") };
+	static const TCHAR* Broadleaves[] = { TEXT("SM_FTB_TreeSmall"), TEXT("SM_FTB_TreeIsland"), TEXT("SM_FTB_Island01"), TEXT("SM_FTB_Island01"), TEXT("SM_FTB_Island03") };
+	const TCHAR* Model = bConifer ? Conifers[Rng.RandRange(0, UE_ARRAY_COUNT(Conifers) - 1)] : Broadleaves[Rng.RandRange(0, UE_ARRAY_COUNT(Broadleaves) - 1)];
+	UStaticMesh* Mesh = FTBArt::Model(Model);
+	if (!Mesh)
+	{
+		AddTree(Set, G, HeightM, bConifer, bTrunk, Rng);
+		++TreeCards;
+		return;
+	}
+	const float MeshH = FMath::Max(100.0f, Mesh->GetBoundingBox().GetSize().Z);
+	// Scanned broadleaves are small (2.6-5 m); past ~3x their leaves read oversized, so tall ones are capped there.
+	const float H = FMath::Min(HeightM * 100.0f * Rng.FRandRange(0.9f, 1.1f), MeshH * (bConifer ? 1.6f : 3.2f));
+	Place(Model, PM, Rng.FRandRange(0.0f, 360.0f), H / MeshH, *TerrainForTrees, true, 25.0f, 0.0f);
+	++Trees3D;
+	// Far hills (user 2026-11-21: "trees on mountain looks fake"): the cards there are gone, and a lone 3D tree covers far
+	// less screen than the old oversized card, so each far spot grows a small copse of real trees instead.
+	if (Nearest > FarCopseFromM)
+	{
+		const int32 Extra = Rng.RandRange(2, 4);
+		for (int32 i = 0; i < Extra; ++i)
+		{
+			const float A = Rng.FRandRange(0.0f, 2.0f * PI);
+			const float R = Rng.FRandRange(5.0f, 16.0f);
+			const FVector2D P = PM + FVector2D(FMath::Cos(A), FMath::Sin(A)) * R;
+			const TCHAR* M2 = (Rng.FRand() < 0.7f) == bConifer ? Conifers[Rng.RandRange(0, UE_ARRAY_COUNT(Conifers) - 1)] : Broadleaves[Rng.RandRange(0, UE_ARRAY_COUNT(Broadleaves) - 1)];
+			UStaticMesh* Mesh2 = FTBArt::Model(M2);
+			if (!Mesh2) { continue; }
+			const bool bCon2 = FCString::Strstr(M2, TEXT("Fir")) || FCString::Strstr(M2, TEXT("Pine"));
+			const float MH2 = FMath::Max(100.0f, Mesh2->GetBoundingBox().GetSize().Z);
+			const float H2 = FMath::Min(HeightM * 100.0f * Rng.FRandRange(0.7f, 1.05f), MH2 * (bCon2 ? 1.6f : 3.2f));
+			Place(M2, P, Rng.FRandRange(0.0f, 360.0f), H2 / MH2, *TerrainForTrees, true, 25.0f, 0.0f);
+			++Trees3D;
+		}
 	}
 }
 
@@ -533,7 +652,11 @@ void AFTBWorldBuilder::Build(const UFTBRoundConfig& Config, const FFTBRoadPath& 
 {
 	const FFTBTerrainParams& T = Config.Terrain;
 	FRandomStream Rng(Seed);
+	TerrainForTrees = &T;
+	Trees3D = TreeCards = 0;
 	Occupied.Reset();
+	HouseSpots.Reset();
+	PostRows = Config.Posts;
 	if (Config.Posts.Num() > 0)
 	{
 		PostCentreM = FVector2D::ZeroVector;
@@ -543,11 +666,19 @@ void AFTBWorldBuilder::Build(const UFTBRoundConfig& Config, const FFTBRoadPath& 
 
 	FFTBMeshSet Env;
 	FFTBMeshSet Foliage;
+	FFTBMeshSet FarFoliage;
 	BuildRoad(Road, T, Env);
 	BuildRiver(T, Env);
 	BuildRiverBanks(T, Road, Env, Foliage, Rng);
 
 	auto Ground = [&T](float XM, float YM) { return M(XM, YM, FTBTerrain::HeightM(T, XM, YM)); };
+	auto Fol = [&](float XM, float YM) -> FFTBMeshSet& { return FVector2D::Distance(FVector2D(XM, YM), PostCentreM) > FarFoliageM ? FarFoliage : Foliage; };
+	// Every house and barn is recorded for the base dressing (G3 2026-11-21).
+	auto House = [this, &Env](const FVector& G, float Yaw, const FVector& SizeM, EFTBMat Wall, EFTBMat RoofMat)
+	{
+		BuildHouse(Env, G, Yaw, SizeM, Wall, RoofMat);
+		HouseSpots.Add({ FVector2D(G.X, G.Y) * 0.01f, FVector2D(SizeM.X, SizeM.Y) * 0.5f, Yaw });
+	};
 
 	// Posts.
 	for (const FFTBPostRow& Post : Config.Posts)
@@ -583,7 +714,7 @@ void AFTBWorldBuilder::Build(const UFTBRoundConfig& Config, const FFTBRoadPath& 
 		const float S = Road.Project(FVector(P * 100.0f, 0.0f), RoadDist);
 		const float Yaw = Road.DirAt(S).Rotation().Yaw + (Rng.FRand() < 0.5f ? 0.0f : 90.0f);
 		const FVector Size(Rng.FRandRange(8.0f, 13.0f), Rng.FRandRange(6.0f, 8.0f), Rng.FRandRange(5.5f, 8.0f));
-		BuildHouse(Env, Ground(P.X, P.Y), Yaw, Size, Rng.FRand() < 0.5f ? EFTBMat::Plaster : EFTBMat::StonePale, Rng.FRand() < 0.6f ? EFTBMat::RoofWarm : EFTBMat::Roof);
+		House(Ground(P.X, P.Y), Yaw, Size, Rng.FRand() < 0.5f ? EFTBMat::Plaster : EFTBMat::StonePale, Rng.FRand() < 0.6f ? EFTBMat::RoofWarm : EFTBMat::Roof);
 		Occupied.Add(P);
 		++Placed;
 	}
@@ -595,15 +726,44 @@ void AFTBWorldBuilder::Build(const UFTBRoundConfig& Config, const FFTBRoadPath& 
 		const FVector2D P(Rng.FRandRange(-1700.0f, 1300.0f), Rng.FRandRange(500.0f, 2000.0f));
 		if (!IsClear(P, 70.0f, Road, T) || (FMath::Abs(P.X) < 120.0f && P.Y < 700.0f) || BlocksSightline(P, SightlineBandTallM, Road)) { continue; }
 		const float Yaw = Rng.FRandRange(0.0f, 90.0f);
-		BuildHouse(Env, Ground(P.X, P.Y), Yaw, FVector(10.0f, 7.0f, 6.5f), EFTBMat::StonePale, EFTBMat::RoofWarm);
+		House(Ground(P.X, P.Y), Yaw, FVector(10.0f, 7.0f, 6.5f), EFTBMat::StonePale, EFTBMat::RoofWarm);
 		const FVector Off = FRotator(0, Yaw, 0).RotateVector(M(4.0f, 16.0f, 0.0f));
-		BuildHouse(Env, Ground(P.X + Off.X * 0.01f, P.Y + Off.Y * 0.01f), Yaw + 90.0f, FVector(16.0f, 10.0f, 7.5f), EFTBMat::Planks, EFTBMat::Roof);
+		House(Ground(P.X + Off.X * 0.01f, P.Y + Off.Y * 0.01f), Yaw + 90.0f, FVector(16.0f, 10.0f, 7.5f), EFTBMat::Planks, EFTBMat::Roof);
 		for (int32 K = 0; K < 4; ++K)
 		{
 			const FVector2D TP = P + FVector2D(Rng.FRandRange(-30, 30), Rng.FRandRange(-30, 30));
 			if (IsClear(TP, 12.0f, Road, T) && !BlocksSightline(TP, SightlineBandTallM, Road))
 			{
-				AddTree(Foliage, Ground(TP.X, TP.Y), Rng.FRandRange(10.0f, 16.0f), Rng.FRand() < 0.3f, true, Rng);
+				Tree(Fol(TP.X, TP.Y), Ground(TP.X, TP.Y), Rng.FRandRange(10.0f, 16.0f), Rng.FRand() < 0.3f, true, Rng);
+			}
+		}
+		// G3 (2026-11-21, "add fences"): a post-and-rail paddock beside the yard, on the far side of the barn.
+		{
+			FFTBMeshData& Rail = Get(Env, EFTBMat::PlanksDark);
+			const FRotator FR(0, Yaw, 0);
+			const FVector2D Base = P + FVector2D(FR.RotateVector(M(-14.0f, 27.0f, 0.0f))) * 0.01f;
+			const FVector2D Ax(FVector2D(FR.RotateVector(FVector(1, 0, 0)))), Ay(FVector2D(FR.RotateVector(FVector(0, 1, 0))));
+			const float PW = Rng.FRandRange(24.0f, 38.0f), PD = Rng.FRandRange(16.0f, 26.0f);
+			const FVector2D Corners[4] = { Base, Base + Ax * PW, Base + Ax * PW + Ay * PD, Base + Ay * PD };
+			for (int32 E = 0; E < 4; ++E)
+			{
+				const FVector2D A = Corners[E], B = Corners[(E + 1) % 4];
+				const int32 Steps = FMath::Max(1, FMath::RoundToInt(FVector2D::Distance(A, B) / 2.6f));
+				for (int32 Q = 0; Q < Steps; ++Q)
+				{
+					if (E == 2 && Q == Steps / 2) { continue; }   // a gate gap
+					const FVector2D A2 = FMath::Lerp(A, B, float(Q) / Steps), B2 = FMath::Lerp(A, B, float(Q + 1) / Steps);
+					if (!IsClear(A2, 4.0f, Road, T)) { continue; }
+					const FVector GA = Ground(A2.X, A2.Y), GB = Ground(B2.X, B2.Y);
+					const float Lean = Rng.FRandRange(-4.0f, 4.0f);
+					AddBox(Rail, FTransform(FRotator(Lean, Rng.FRandRange(0.0f, 90.0f), 0), GA + FVector(0, 0, 50)), FVector(7, 7, 75), 1.0f, 1.0f);
+					const FVector Seg = GB - GA;
+					const FRotator SR = Seg.Rotation();
+					for (const float H : { 55.0f, 105.0f })
+					{
+						AddBox(Rail, FTransform(SR, (GA + GB) * 0.5f + FVector(0, 0, H + Rng.FRandRange(-4.0f, 4.0f))), FVector(Seg.Size() * 0.5f + 8.0f, 3.5f, 5.0f), 1.0f, 1.0f);
+					}
+				}
 			}
 		}
 		Occupied.Add(P);
@@ -623,10 +783,10 @@ void AFTBWorldBuilder::Build(const UFTBRoundConfig& Config, const FFTBRoadPath& 
 			float RoadDist = 0.0f;
 			Road.Project(FVector(P * 100.0f, 0.0f), RoadDist);
 			if (RoadDist < 1200.0f || FMath::Abs(P.Y - FTBTerrain::RiverY(T, P.X)) < T.RiverHalfWidthM * 1.6f || BlocksSightline(P, SightlineBandLowM, Road)) { continue; }
-			AddBush(Foliage, Ground(P.X, P.Y), Rng.FRandRange(3.5f, 5.5f), Rng);
+			AddBush(Fol(P.X, P.Y), Ground(P.X, P.Y), Rng.FRandRange(3.5f, 5.5f), Rng);
 			if (Rng.FRand() < 0.07f && !BlocksSightline(P, SightlineBandTallM, Road))
 			{
-				AddTree(Foliage, Ground(P.X, P.Y), Rng.FRandRange(11.0f, 17.0f), false, false, Rng);
+				Tree(Fol(P.X, P.Y), Ground(P.X, P.Y), Rng.FRandRange(11.0f, 17.0f), false, false, Rng);
 			}
 		}
 	}
@@ -642,7 +802,7 @@ void AFTBWorldBuilder::Build(const UFTBRoundConfig& Config, const FFTBRoadPath& 
 			const FVector2D P = C + FVector2D(Rng.FRandRange(-60, 60), Rng.FRandRange(-45, 45));
 			if (IsClear(P, 14.0f, Road, T) && !BlocksSightline(P, SightlineBandTallM, Road))
 			{
-				AddTree(Foliage, Ground(P.X, P.Y), Rng.FRandRange(12.0f, 22.0f), bConifer, false, Rng);
+				Tree(Fol(P.X, P.Y), Ground(P.X, P.Y), Rng.FRandRange(10.0f, 24.0f), Rng.FRand() < (bConifer ? 0.8f : 0.2f), false, Rng);   // mixed stands (G3)
 			}
 		}
 	}
@@ -655,7 +815,7 @@ void AFTBWorldBuilder::Build(const UFTBRoundConfig& Config, const FFTBRoadPath& 
 			Road.Project(M(X, Y, 0), RoadDist);
 			if (RoadDist > 1500.0f && !BlocksSightline(FVector2D(X, Y), SightlineBandTallM, Road))
 			{
-				AddTree(Foliage, Ground(X, Y), Rng.FRandRange(9.0f, 14.0f), false, false, Rng);
+				Tree(Fol(X, Y), Ground(X, Y), Rng.FRandRange(9.0f, 14.0f), false, false, Rng);
 			}
 		}
 	}
@@ -664,7 +824,20 @@ void AFTBWorldBuilder::Build(const UFTBRoundConfig& Config, const FFTBRoadPath& 
 	for (int32 K = 0; K < BackdropTrees; ++K)
 	{
 		const FVector2D P(Rng.FRandRange(TerrainMinM.X, TerrainMaxM.X), Rng.FRandRange(2050.0f, 2900.0f));
-		AddTree(Foliage, Ground(P.X, P.Y), Rng.FRandRange(16.0f, 26.0f), Rng.FRand() < 0.75f, false, Rng);
+		Tree(Fol(P.X, P.Y), Ground(P.X, P.Y), Rng.FRandRange(13.0f, 28.0f), Rng.FRand() < 0.55f, false, Rng);   // varied skyline (G3)
+	}
+
+	// G3 pass 3: forest stands on the far hills (reviewer: "hills smooth and bare").
+	for (int32 K = 0; K < 70; ++K)
+	{
+		const FVector2D C(Rng.FRandRange(TerrainMinM.X, TerrainMaxM.X), Rng.FRandRange(2000.0f, 3100.0f));
+		const float Rad = Rng.FRandRange(50.0f, 140.0f);
+		const bool bCon = Rng.FRand() < 0.6f;
+		for (int32 Tr = FMath::RoundToInt(Rad * Rng.FRandRange(0.25f, 0.45f)); Tr > 0; --Tr)
+		{
+			const FVector2D P = C + FVector2D(Rng.FRandRange(-Rad, Rad), Rng.FRandRange(-Rad * 0.6f, Rad * 0.6f));
+			Tree(Fol(P.X, P.Y), Ground(P.X, P.Y), Rng.FRandRange(14.0f, 26.0f), Rng.FRand() < (bCon ? 0.85f : 0.2f), false, Rng);
+		}
 	}
 
 	// Hillside around the posts: a few full trees with trunks and some scrub, kept out of the view arc.
@@ -684,15 +857,132 @@ void AFTBWorldBuilder::Build(const UFTBRoundConfig& Config, const FFTBRoadPath& 
 			bInView |= D.Y > 0.0f && FMath::Abs(D.X) < D.Y * 1.2f + 20.0f;
 		}
 		if (bNearPost) { continue; }
+		// Real scanned CC0 trees and bushes here (row 3, 2026-11-21): the hill is the near layer every post sees.
 		if (bInView)
 		{
-			AddBush(Foliage, Ground(P.X, P.Y), Rng.FRandRange(1.2f, 2.2f), Rng);
+			static const TCHAR* Bushes[] = { TEXT("SM_FTB_Shrub02_0"), TEXT("SM_FTB_Shrub02_1"), TEXT("SM_FTB_Shrub02_2"), TEXT("SM_FTB_Shrub02_3") };
+			Place(Bushes[Rng.RandRange(0, 3)], P, Rng.FRandRange(0.0f, 360.0f), Rng.FRandRange(1.2f, 2.2f) / 1.5f, T, true, 8.0f, 0.4f);
 		}
 		else
 		{
-			AddTree(Foliage, Ground(P.X, P.Y), Rng.FRandRange(9.0f, 15.0f), Rng.FRand() < 0.4f, true, Rng);
+			const float H = Rng.FRandRange(9.0f, 15.0f) * 100.0f;
+			const float Kind = Rng.FRand();
+			if (Kind < 0.4f)
+			{
+				static const TCHAR* Firs[] = { TEXT("SM_FTB_Fir_0"), TEXT("SM_FTB_Fir_1"), TEXT("SM_FTB_Fir_2") };
+				static const float FirH[] = { 883.0f, 780.0f, 591.0f };
+				const int32 F = Rng.RandRange(0, 2);
+				Place(Firs[F], P, Rng.FRandRange(0.0f, 360.0f), H / FirH[F], T, true, 20.0f, 0.0f);
+			}
+			else if (Kind < 0.75f)
+			{
+				Place(TEXT("SM_FTB_TreeSmall"), P, Rng.FRandRange(0.0f, 360.0f), H / 456.0f, T, true, 20.0f, 0.0f);
+			}
+			else
+			{
+				Place(TEXT("SM_FTB_TreeIsland"), P, Rng.FRandRange(0.0f, 360.0f), H * 0.8f / 341.0f, T, true, 20.0f, 0.0f);
+			}
 		}
 	}
+
+	// G3 pass 2 (2026-11-21): farm clusters in the raised posts' view (pass 6: placed before the copses so the copses never crowd out the pins).
+	// Pass 5: the first two are pinned 150-400 m out in the church (start) view and use their own RNG stream, so a
+	// change elsewhere in the build order can never move them out of the start frame again.
+	auto TryFarm = [&](const FVector2D& C, float Yaw, FRandomStream& R) -> bool
+	{
+		const FRotator FR(0, Yaw, 0);
+		const FVector2D Bx(FVector2D(FR.RotateVector(FVector(1, 0, 0)))), By(FVector2D(FR.RotateVector(FVector(0, 1, 0))));
+		const FVector2D Spots[3] = { C, C + By * 15.0f + Bx * 3.0f, C - Bx * 13.0f + By * 6.0f };
+		bool bOk = true;
+		for (const FVector2D& Sp : Spots) { bOk &= IsClear(Sp, 40.0f, Road, T) && UnderPostSightlines(Sp, 9.0f, T, Road); }
+		if (!bOk) { return false; }
+		House(Ground(Spots[0].X, Spots[0].Y), Yaw, FVector(11.0f, 7.0f, 6.5f), EFTBMat::StonePale, EFTBMat::RoofWarm);
+		House(Ground(Spots[1].X, Spots[1].Y), Yaw + 90.0f, FVector(15.0f, 9.0f, 7.0f), EFTBMat::Planks, EFTBMat::Roof);
+		House(Ground(Spots[2].X, Spots[2].Y), Yaw, FVector(6.0f, 5.0f, 4.0f), EFTBMat::Planks, EFTBMat::RoofWarm);
+		for (const FVector2D& Sp : Spots) { Occupied.Add(Sp); }
+		for (int32 K = 0; K < 6; ++K)
+		{
+			const FVector2D TP = C + Bx * R.FRandRange(-30.0f, 30.0f) + By * R.FRandRange(-12.0f, 34.0f);
+			if (IsClear(TP, 10.0f, Road, T) && UnderPostSightlines(TP, 12.0f, T, Road)) { Tree(Foliage, Ground(TP.X, TP.Y), R.FRandRange(8.0f, 12.0f), R.FRand() < 0.3f, true, R); }
+		}
+		return true;
+	};
+	int32 Farm = 0;
+	if (Config.Posts.Num() > 0)
+	{
+		const FFTBPostRow& Church = Config.Posts[0];
+		const FVector2D CF(FMath::Cos(FMath::DegreesToRadians(Church.ViewYaw)), FMath::Sin(FMath::DegreesToRadians(Church.ViewYaw))), CL(-CF.Y, CF.X);
+		// (along, lateral) m. Positive lateral is the right of the start frame; the left half lies in front of the haystack
+		// and ridge, whose sightlines reject a 9 m farm.
+		const FVector2D Pins[2] = { FVector2D(390.0f, 80.0f), FVector2D(290.0f, 20.0f) };
+		for (int32 PinIdx = 0; PinIdx < 2; ++PinIdx)
+		{
+			const FVector2D& Pin = Pins[PinIdx];
+			FRandomStream FarmRng(4711 + PinIdx);   // each pin its own stream: one pin's misses never move the other
+			for (int32 Try = 0; Try < 150; ++Try)
+			{
+				const float Along = FMath::Clamp(Pin.X + (Try ? FarmRng.FRandRange(-80.0f, 80.0f) : 0.0f), 150.0f, 400.0f);
+				const float Side = FMath::Clamp(Pin.Y + (Try ? FarmRng.FRandRange(-40.0f, 40.0f) : 0.0f), -0.32f * Along, 0.32f * Along);   // inside the start frame
+				if (TryFarm(Church.LocationM + CF * Along + CL * Side, FarmRng.FRandRange(0.0f, 90.0f), FarmRng)) { ++Farm; UE_LOG(LogFTB, Log, TEXT("[FTB] Pinned farm at %.0f m along, %.0f m side (try %d)"), Along, Side, Try); break; }
+			}
+		}
+	}
+	for (int32 Try = 0; Farm < 4 && Try < 800; ++Try)
+	{
+		const float VA = FMath::DegreesToRadians(Config.Posts.Num() ? Config.Posts[0].ViewYaw : 90.0f);
+		const FVector2D Fwd(FMath::Cos(VA), FMath::Sin(VA)), Lat(-Fwd.Y, Fwd.X);
+		const FVector2D C = PostCentreM + Fwd * Rng.FRandRange(220.0f, 520.0f) + Lat * Rng.FRandRange(-260.0f, 260.0f);
+		if (TryFarm(C, Rng.FRandRange(0.0f, 90.0f), Rng)) { ++Farm; }
+	}
+	// G3 fix 1 (2026-11-21): copses and hedge runs in the raised posts' own views (church 19.7 m, haystack 6.6 m), as baked
+	// cards (scanned trees thin to sticks past ~150 m). Each stays under every post's line of sight to the road.
+	for (const FFTBPostRow& Post : Config.Posts)
+	{
+		if (Post.EyeHeightM < 4.0f) { continue; }
+		const FVector2D Fwd(FMath::Cos(FMath::DegreesToRadians(Post.ViewYaw)), FMath::Sin(FMath::DegreesToRadians(Post.ViewYaw)));
+		for (int32 K = 0, Try = 0; K < NearViewCopses && Try < NearViewCopses * 15; ++Try)
+		{
+			const float Along = Rng.FRandRange(70.0f, 1100.0f);
+			const float A = FMath::DegreesToRadians(Post.ViewYaw + Rng.FRandRange(-50.0f, 50.0f));
+			const FVector2D C = Post.LocationM + FVector2D(FMath::Cos(A), FMath::Sin(A)) * Along;
+			if (!IsClear(C, 25.0f, Road, T)) { continue; }
+			const bool bHedge = Rng.FRand() < (Along > 600.0f ? 0.8f : 0.45f);   // the valley floor before the road: mostly field hedges
+			if (bHedge)
+			{
+				// A field-edge hedge across the view, 40-120 m long, bushes 3-4.5 m with the odd tree.
+				const FVector2D Dir = FVector2D(-Fwd.Y, Fwd.X).GetRotated(Rng.FRandRange(-30.0f, 30.0f));
+				const float Len = Rng.FRandRange(40.0f, 120.0f);
+				if (!UnderPostSightlines(C, 4.6f, T, Road) || !UnderPostSightlines(C + Dir * Len, 4.6f, T, Road) || !UnderPostSightlines(C + Dir * Len * 0.5f, 4.6f, T, Road)) { continue; }
+				for (float D = 0.0f; D < Len; D += Rng.FRandRange(4.5f, 6.5f))
+				{
+					const FVector2D P = C + Dir * D + FVector2D(Rng.FRandRange(-1.0f, 1.0f), Rng.FRandRange(-1.0f, 1.0f));
+					if (!IsClear(P, 8.0f, Road, T)) { continue; }
+					AddBush(Foliage, Ground(P.X, P.Y), Rng.FRandRange(3.0f, 4.5f), Rng);
+					if (Rng.FRand() < 0.12f && UnderPostSightlines(P, 11.0f, T, Road)) { Tree(Foliage, Ground(P.X, P.Y), Rng.FRandRange(8.0f, 11.0f), Rng.FRand() < 0.3f, false, Rng); }
+				}
+			}
+			else
+			{
+				// A copse: 3-8 mixed card trees, 7-13 m, with bushes at the edge.
+				const float HMax = Rng.FRandRange(9.0f, 13.0f);
+				if (!UnderPostSightlines(C, HMax, T, Road) || !UnderPostSightlines(C + Fwd * 10.0f, HMax, T, Road)) { continue; }
+				for (int32 Tr = Rng.RandRange(3, 8); Tr > 0; --Tr)
+				{
+					const FVector2D P = C + FVector2D(Rng.FRandRange(-12.0f, 12.0f), Rng.FRandRange(-9.0f, 9.0f));
+					Tree(Foliage, Ground(P.X, P.Y), Rng.FRandRange(0.65f, 1.0f) * HMax, Rng.FRand() < 0.4f, false, Rng);
+				}
+				for (int32 B = Rng.RandRange(2, 5); B > 0; --B)
+				{
+					const FVector2D P = C + FVector2D(Rng.FRandRange(-15.0f, 15.0f), Rng.FRandRange(-11.0f, 11.0f));
+					AddBush(Foliage, Ground(P.X, P.Y), Rng.FRandRange(2.5f, 4.0f), Rng);
+				}
+			}
+			Occupied.Add(C);
+			++K;
+		}
+	}
+
+	BuildFields(Road, T, Env, Foliage, Rng);
 
 	// Telegraph poles along the road: depth cues every 60 m.
 	if (Road.IsValid())
@@ -709,6 +999,8 @@ void AFTBWorldBuilder::Build(const UFTBRoundConfig& Config, const FFTBRoadPath& 
 		}
 	}
 
+	BuildDressing(Config, Road, T, Rng);
+
 	int32 Section = 0;
 	for (int32 K = 0; K < static_cast<int32>(EFTBMat::Count); ++K)
 	{
@@ -720,7 +1012,178 @@ void AFTBWorldBuilder::Build(const UFTBRoundConfig& Config, const FFTBRoadPath& 
 		if (!Foliage.Data[K].IsEmpty()) { Commit(FoliageMesh, Section++, Foliage.Data[K], FTBArt::Mat(static_cast<EFTBMat>(K)), false); }
 	}
 	FoliageMesh->SetCastShadow(true);
-	UE_LOG(LogFTB, Log, TEXT("[FTB] World built: env sections %d, foliage sections %d"), Env.NumUsed(), Foliage.NumUsed());
+	Section = 0;
+	for (int32 K = 0; K < static_cast<int32>(EFTBMat::Count); ++K)
+	{
+		if (!FarFoliage.Data[K].IsEmpty()) { Commit(FarFoliageMesh, Section++, FarFoliage.Data[K], FTBArt::Mat(static_cast<EFTBMat>(K)), false); }
+	}
+	UE_LOG(LogFTB, Log, TEXT("[FTB] World built: env sections %d, foliage sections %d, trees 3D %d, tree cards %d"), Env.NumUsed(), Foliage.NumUsed(), Trees3D, TreeCards);
+}
+
+void AFTBWorldBuilder::BuildFields(const FFTBRoadPath& Road, const FFTBTerrainParams& T, FFTBMeshSet& Env, FFTBMeshSet& Foliage, FRandomStream& Rng)
+{
+	// G3 pass 3 (2026-11-21, reviewer: "walls form a regular grid of thin boxes; every field the same olive"): polygonal
+	// fields from a jittered vertex lattice across the posts' view (130-950 m out). Edges are mostly hedgerows of scanned
+	// bushes with nettle skirts and the odd tree, some dry-stone walls and fences, and some open (gaps). Each field gets
+	// its own ground: ploughed mud, straw stubble, flowering meadow, rough nettle and fern, or plain grass.
+	FieldSpots.Reset();
+	if (PostRows.Num() == 0) { return; }
+	static const TCHAR* Hedge[] = { TEXT("SM_FTB_Shrub02_0"), TEXT("SM_FTB_Shrub02_1"), TEXT("SM_FTB_Shrub02_2"), TEXT("SM_FTB_Shrub02_3") };
+	const float VA = FMath::DegreesToRadians(PostRows[0].ViewYaw + Rng.FRandRange(-8.0f, 8.0f));
+	const FVector2D Fwd(FMath::Cos(VA), FMath::Sin(VA)), Lat(-Fwd.Y, Fwd.X);
+	auto Ground = [&T](const FVector2D& P) { return FVector(P.X * 100.0f, P.Y * 100.0f, FTBTerrain::HeightM(T, P.X, P.Y) * 100.0f); };
+	FFTBMeshData& Wall = Get(Env, EFTBMat::Rock);
+	FFTBMeshData& Rail = Get(Env, EFTBMat::PlanksDark);
+	static const TCHAR* GWallStones[] = { TEXT("SM_FTB_RockMoss02_0"), TEXT("SM_FTB_RockMoss02_1"), TEXT("SM_FTB_RockMoss02_2"), TEXT("SM_FTB_RockMoss02_3"), TEXT("SM_FTB_RockMoss02_4"), TEXT("SM_FTB_RockMoss02_5"), TEXT("SM_FTB_RockMoss02_6") };
+	int32 EdgeTall = 0, EdgeLow = 0, EdgeWall = 0, EdgeFence = 0, EdgeOpen = 0;
+	int32 FillCount[7] = { 0, 0, 0, 0, 0, 0, 0 };
+
+	const int32 Rows = 15, Cols = 17;
+	const float CellW = 88.0f, CellD = 60.0f;
+	TArray<FVector2D> V;
+	V.SetNum((Rows + 1) * (Cols + 1));
+	for (int32 R = 0; R <= Rows; ++R)
+	{
+		for (int32 C = 0; C <= Cols; ++C)
+		{
+			V[R * (Cols + 1) + C] = PostCentreM + Fwd * (120.0f + R * CellD + Rng.FRandRange(-16.0f, 16.0f)) + Lat * ((C - Cols / 2) * CellW + Rng.FRandRange(-30.0f, 30.0f));
+		}
+	}
+	auto Vx = [&](int32 R, int32 C) { return V[R * (Cols + 1) + C]; };
+
+	auto DrawEdge = [&](const FVector2D& A, const FVector2D& B)
+	{
+		const float Len = FVector2D::Distance(A, B);
+		const FVector2D Dir = (B - A) / FMath::Max(Len, 1.0f);
+		const FVector2D Nrm(-Dir.Y, Dir.X);
+		const float Pick = Rng.FRand();
+		if (Pick < 0.12f) { ++EdgeOpen; return; }   // open edge
+		const FVector2D Mid = (A + B) * 0.5f;
+		auto Fits = [&](float H) { return UnderPostSightlines(A, H, T, Road) && UnderPostSightlines(Mid, H, T, Road) && UnderPostSightlines(B, H, T, Road); };
+		// Pass 5: a hedge that would block a sightline at 3.4 m tries a cut-back 2.1 m hedge before it falls back to a wall.
+		const bool bTall = Pick < 0.7f && Fits(3.4f);
+		const bool bHedge = bTall || (Pick < 0.7f && Fits(2.1f));
+		const float HedgeScaleMin = bTall ? 1.1f : 0.8f, HedgeScaleMax = bTall ? 1.9f : 1.1f;
+		const bool bFence = !bHedge && Pick > 0.88f;
+		++(bTall ? EdgeTall : (bHedge ? EdgeLow : (bFence ? EdgeFence : EdgeWall)));
+		// Hedges bow a little (a sine along the run) so the edge is never a ruled line.
+		const float Bow = Rng.FRandRange(-4.0f, 4.0f);
+		const float Step = bHedge ? 2.3f : (bFence ? 2.6f : 2.4f);
+		const float GapAt = Rng.FRandRange(0.2f, 0.8f) * Len, GapLen = Rng.FRand() < 0.6f ? Rng.FRandRange(4.0f, 9.0f) : 0.0f;
+		for (float D = 0.0f; D + Step * 0.5f < Len; D += Step)
+		{
+			if (D > GapAt && D < GapAt + GapLen) { continue; }   // a field gate or a gap
+			const float Off = Bow * FMath::Sin(PI * D / Len);
+			const FVector2D P0 = A + Dir * D + Nrm * Off, P1 = A + Dir * FMath::Min(D + Step, Len) + Nrm * Off, PM = (P0 + P1) * 0.5f;
+			if (!IsClear(PM, 16.0f, Road, T)) { continue; }
+			if (bHedge)
+			{
+				Place(Hedge[Rng.RandRange(0, 3)], PM + Nrm * Rng.FRandRange(-0.9f, 0.9f), Rng.FRandRange(0.0f, 360.0f), Rng.FRandRange(HedgeScaleMin, HedgeScaleMax), T, true, 10.0f, 0.4f);
+				// A second, offset row so the run reads as a continuous mass, not a dotted line.
+				Place(Hedge[Rng.RandRange(0, 3)], PM + Dir * Step * 0.5f + Nrm * Rng.FRandRange(-1.6f, 1.6f), Rng.FRandRange(0.0f, 360.0f), Rng.FRandRange(HedgeScaleMin, HedgeScaleMax) * 0.85f, T, true, 10.0f, 0.4f);
+				if (Rng.FRand() < 0.5f) { Place(TEXT("SM_FTB_Meadow_2"), PM + Nrm * Rng.FRandRange(-2.5f, 2.5f), Rng.FRandRange(0.0f, 360.0f), Rng.FRandRange(1.1f, 1.4f), T, false, 2.0f, 0.9f); }
+				// Pass 6 (G3: "mid line too sparse"): hedgerow trees every ~15 m where the sightlines allow them.
+				if (Rng.FRand() < 0.16f && UnderPostSightlines(PM, 11.0f, T, Road)) { Tree(Foliage, Ground(PM), Rng.FRandRange(8.0f, 12.0f), Rng.FRand() < 0.25f, false, Rng); }
+			}
+			else if (bFence)
+			{
+				const FVector G0 = Ground(P0), G1 = Ground(P1);
+				AddBox(Rail, FTransform(FRotator(Rng.FRandRange(-4.0f, 4.0f), Rng.FRandRange(0.0f, 90.0f), 0), G0 + FVector(0, 0, 50)), FVector(7, 7, 75), 1.0f, 1.0f);
+				const FVector Seg = G1 - G0;
+				for (const float H : { 55.0f, 105.0f })
+				{
+					AddBox(Rail, FTransform(Seg.Rotation(), (G0 + G1) * 0.5f + FVector(0, 0, H)), FVector(Seg.Size() * 0.5f + 8.0f, 3.5f, 5.0f), 1.0f, 1.0f);
+				}
+			}
+			else
+			{
+				// Dry-stone wall: short uneven courses, each a little off line and of its own height, nettles at the foot.
+				const FVector G0 = Ground(P0), G1 = Ground(P1);
+				const FVector Seg = G1 - G0;
+				// Pass 5 (reviewer: "walls read as thin grey boxes"): a low, wide sunk core under a row of scanned mossy stones.
+				const float HalfH = Rng.FRandRange(24.0f, 34.0f);
+				const FVector Centre = (G0 + G1) * 0.5f + FVector(Nrm * Rng.FRandRange(-10.0f, 10.0f), HalfH - 22.0f);
+				AddBox(Wall, FTransform(Seg.Rotation() + FRotator(Rng.FRandRange(-3.0f, 3.0f), Rng.FRandRange(-5.0f, 5.0f), Rng.FRandRange(-3.0f, 3.0f)), Centre), FVector(Seg.Size() * 0.5f + 4.0f, Rng.FRandRange(42.0f, 55.0f), HalfH), 2.0f, 0.6f);
+				for (int32 Sx = 0; Sx < 2; ++Sx)
+				{
+					const float Sc = Rng.FRandRange(0.38f, 0.6f);
+					Place(GWallStones[Rng.RandRange(0, 6)], A + Dir * (D + Step * (0.25f + 0.5f * Sx)) + Nrm * (Off + Rng.FRandRange(-0.3f, 0.3f)), Rng.FRandRange(0.0f, 360.0f), Sc, T, true, 12.0f * Sc, 0.5f);
+				}
+				if (Rng.FRand() < 0.6f) { Place(TEXT("SM_FTB_Meadow_2"), PM + Nrm * (Rng.FRand() < 0.5f ? -1.4f : 1.4f), Rng.FRandRange(0.0f, 360.0f), Rng.FRandRange(0.8f, 1.1f), T, false, 2.0f, 0.9f); }
+			}
+		}
+	};
+
+	for (int32 R = 0; R < Rows; ++R)
+	{
+		for (int32 C = 0; C < Cols; ++C)
+		{
+			FFieldSpot F;
+			F.Corners[0] = Vx(R, C); F.Corners[1] = Vx(R, C + 1); F.Corners[2] = Vx(R + 1, C + 1); F.Corners[3] = Vx(R + 1, C);
+			const FVector2D Centre = (F.Corners[0] + F.Corners[1] + F.Corners[2] + F.Corners[3]) * 0.25f;
+			bool bOk = IsClear(Centre, 25.0f, Road, T);
+			for (const FVector2D& K : F.Corners) { bOk &= FTBTerrain::HeightM(T, K.X, K.Y) > T.WaterLevelM + 1.0f; }
+			if (!bOk) { continue; }
+			// Each lattice edge is drawn once: the bottom and left edges by this cell, the top and right by the last row and column.
+			DrawEdge(F.Corners[0], F.Corners[1]);
+			DrawEdge(F.Corners[3], F.Corners[0]);
+			if (R == Rows - 1) { DrawEdge(F.Corners[2], F.Corners[3]); }
+			if (C == Cols - 1) { DrawEdge(F.Corners[1], F.Corners[2]); }
+			const float Fill = Rng.FRand();
+			// 3 ploughed mud, 4 straw stubble, 5 lush green, 6 dry hay; 1 flower meadow and 2 rough over plain ground.
+			F.Fill = Fill < 0.2f ? 3 : (Fill < 0.36f ? 4 : (Fill < 0.58f ? 5 : (Fill < 0.74f ? 6 : (Fill < 0.88f ? 1 : 2))));
+			if (F.Fill >= 3)
+			{
+				bool bClearAll = true;
+				for (const FVector2D& K : F.Corners) { bClearAll &= IsClear(K, 14.0f, Road, T); }
+				if (!bClearAll) { F.Fill = 1; }
+			}
+			++FillCount[F.Fill];
+			if (F.Fill >= 3)
+			{
+				// Ploughed mud, straw stubble or a tinted grass ground: a terrain-hugging 4 m grid, 45 cm proud, inset from the edges.
+				static const EFTBMat FillMat[] = { EFTBMat::FieldPlough, EFTBMat::FieldStubble, EFTBMat::FieldGreen, EFTBMat::FieldHay };
+				FFTBMeshData& G = Get(Env, FillMat[F.Fill - 3]);
+				const float UVScale = F.Fill == 3 ? 0.25f : 0.5f;
+				const int32 NX = 20, NY = 14;
+				const int32 Base = G.Verts.Num();
+				for (int32 Y = 0; Y <= NY; ++Y)
+				{
+					for (int32 X = 0; X <= NX; ++X)
+					{
+						const float U = FMath::Lerp(0.04f, 0.96f, float(X) / NX), W = FMath::Lerp(0.05f, 0.95f, float(Y) / NY);
+						const FVector2D P = FieldPoint(F, U, W);
+						// 45 cm proud (pass 5: at 20 cm the near-coplanar terrain's shadow depth fell on the grid and whole
+						// wedges along the 32 m terrain triangles went black under the low sun).
+						G.Verts.Add(Ground(P) + FVector(0, 0, 45.0f));
+						G.Normals.Add(FVector::UpVector);
+						G.UVs.Add(FVector2D(FVector2D::DotProduct(P, Lat), FVector2D::DotProduct(P, Fwd)) * UVScale);
+						G.Tangents.Add(FProcMeshTangent(FVector(Lat, 0.0f), false));
+					}
+				}
+				for (int32 Y = 0; Y < NY; ++Y)
+				{
+					for (int32 X = 0; X < NX; ++X)
+					{
+						const int32 A = Base + Y * (NX + 1) + X, B = A + 1, Cc = A + NX + 1, D = Cc + 1;
+						const FVector Cr = FVector::CrossProduct(G.Verts[B] - G.Verts[A], G.Verts[Cc] - G.Verts[A]);
+						// Up-facing needs Cross(B-A, C-A) pointing down (UE front-face rule, as in BuildTerrain). Pass 5
+						// diagnosis: this was inverted, so every mud and stubble field was back-face culled from above.
+						if (Cr.Z < 0.0f) { G.Tris.Append({ A, B, Cc, B, D, Cc }); }
+						else { G.Tris.Append({ A, Cc, B, B, Cc, D }); }
+					}
+				}
+			}
+			FieldSpots.Add(F);
+		}
+	}
+	UE_LOG(LogFTB, Log, TEXT("[FTB] Fields: %d fields (plain %d, flower %d, rough %d, mud %d, stubble %d, green %d, hay %d); edges tall-hedge %d, low-hedge %d, wall %d, fence %d, open %d"),
+		FieldSpots.Num(), FillCount[0], FillCount[1], FillCount[2], FillCount[3], FillCount[4], FillCount[5], FillCount[6], EdgeTall, EdgeLow, EdgeWall, EdgeFence, EdgeOpen);
+}
+
+FVector2D AFTBWorldBuilder::FieldPoint(const FFieldSpot& F, float U, float W)
+{
+	return FMath::Lerp(FMath::Lerp(F.Corners[0], F.Corners[1], U), FMath::Lerp(F.Corners[3], F.Corners[2], U), W);
 }
 
 void AFTBWorldBuilder::ExportModels(const FString& Directory, const UFTBRoundConfig& Config)

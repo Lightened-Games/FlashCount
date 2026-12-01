@@ -32,6 +32,9 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float BoomShakeFullRangeM = 700.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float BoomShakeScale = 0.8f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float CounterBatteryVignette = 1.0f;
+	/** Hit on the observer: a longer freeze than a kill, a full heavy shake and debris in front of the eye. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float HurtHitStopSeconds = 0.09f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float HurtShakeScale = 1.0f;
 
 private:
 	UFUNCTION() void HandleBoom(const FFTBFlashEvent& Flash);
@@ -39,6 +42,8 @@ private:
 	UFUNCTION() void HandleCounterBattery(FVector Location, bool bLethal, float DistanceM);
 	UFUNCTION() void HandlePost(int32 PostIndex, bool bRunning);
 	UFUNCTION() void HandleKill(FVector Location, int32 Kills);
+	float LastHurtTime = -100.0f;
+	UFUNCTION() void HandleObserverHit(int32 Health, int32 MaxHealth, FVector Impact, AActor* Shooter);
 
 	FTSTicker::FDelegateHandle HitStopHandle;
 	bool bBound = false;

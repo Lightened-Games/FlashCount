@@ -12,6 +12,10 @@
 #include "FX/FTBMarkerComponent.h"
 #include "Feedback/FTBGameFeelComponent.h"
 #include "Camera/CameraComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "EngineUtils.h"
 #include "Camera/PlayerCameraManager.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
@@ -28,7 +32,18 @@ AFTBObserverPawn::AFTBObserverPawn()
 	Camera->bUsePawnControlRotation = false;
 	Camera->SetFieldOfView(NormalFOV);
 	Camera->bConstrainAspectRatio = false;
-	Ranging = CreateDefaultSubobject<UFTBRangingComponent>(TEXT("Ranging"));
+	// Soft, shadowless fill that rides with the camera only while running between posts: the run passes close to the
+	// posts' shadow sides (2026-11-22 take: the haystack read as a solid black blob). Short radius, so the valley is untouched.
+	RunFill = CreateDefaultSubobject<UPointLightComponent>(TEXT("RunFill"));
+	RunFill->SetupAttachment(Camera);
+	RunFill->SetRelativeLocation(FVector(-150.0f, 0.0f, 80.0f));
+	RunFill->SetIntensityUnits(ELightUnits::Candelas);
+	RunFill->SetIntensity(0.0f);
+	RunFill->SetAttenuationRadius(2600.0f);
+	RunFill->SetSourceRadius(300.0f);
+	RunFill->SetLightColor(FLinearColor(1.0f, 0.93f, 0.82f));
+	RunFill->SetCastShadows(false);
+	Ranging =CreateDefaultSubobject<UFTBRangingComponent>(TEXT("Ranging"));
 	Artillery = CreateDefaultSubobject<UFTBArtilleryComponent>(TEXT("Artillery"));
 	RadioTrace = CreateDefaultSubobject<UFTBRadioTraceComponent>(TEXT("RadioTrace"));
 	GameFeel = CreateDefaultSubobject<UFTBGameFeelComponent>(TEXT("GameFeel"));
@@ -44,10 +59,22 @@ void AFTBObserverPawn::BeginPlay()
 {
 	Super::BeginPlay();
 	Ranging->LeadSeconds = Artillery->FlightSeconds;
+	// G3 pass 5: the binocular view thins the valley haze (the far hillside read as a milky wash at 13 degrees).
+	for (TActorIterator<AExponentialHeightFog> It(GetWorld()); It; ++It)
+	{
+		Fog = It->GetComponent();
+		if (Fog) { FogBaseDensity = Fog->FogDensity; FogBaseOpacity = Fog->FogMaxOpacity; FogBaseVolExt = Fog->VolumetricFogExtinctionScale; break; }
+	}
+	FPostProcessSettings& PP = Camera->PostProcessSettings;
+	PP.bOverride_ColorContrast = true;   PP.ColorContrast = FVector4(1.06f, 1.06f, 1.06f, 1.0f);   // pass 7: 1.14 gave a yellow cast (G3)
+	PP.bOverride_ColorSaturation = true; PP.ColorSaturation = FVector4(1.0f, 1.0f, 1.0f, 1.0f);
+	Camera->PostProcessBlendWeight = 0.0f;
 	Artillery->OnCalledNative.AddUObject(this, &AFTBObserverPawn::HandleShellCalled);
 	const IFTBWorldQuery* Q = FTB::Query(this);
 	const UFTBRoundConfig* Config = Q ? Q->FTB_GetConfig() : nullptr;
-	SnapToPost(Config ? Config->StartPostIndex : 0);
+	int32 StartPost = Config ? Config->StartPostIndex : 0;
+	FParse::Value(FCommandLine::Get(), TEXT("FTBStartPost="), StartPost); // dev check of a post's view (-FTBStartPost=2 = ridge)
+	SnapToPost(StartPost);
 	if (FParse::Param(FCommandLine::Get(), TEXT("FTBRouteCheck")))
 	{
 		LogRouteCheck();
@@ -394,6 +421,14 @@ void AFTBObserverPawn::Tick(float DeltaSeconds)
 	ZoomAlpha = FMath::Clamp(ZoomAlpha + (bBinoculars ? 1.0f : -1.0f) * RealDelta / FMath::Max(ZoomSeconds, 0.01f), 0.0f, 1.0f);
 	const float Ease = 1.0f - FMath::Square(1.0f - ZoomAlpha);
 	Camera->SetFieldOfView(FMath::Lerp(NormalFOV, BinocularFOV, Ease));
+	Camera->PostProcessBlendWeight = Ease;
+	if (Fog && FMath::Abs(Ease - FogEase) > 0.01f)
+	{
+		FogEase = Ease;
+		Fog->SetFogDensity(FogBaseDensity * FMath::Lerp(1.0f, BinocularFogScale, Ease));
+		Fog->SetFogMaxOpacity(FogBaseOpacity * FMath::Lerp(1.0f, BinocularFogScale + 0.25f, Ease));
+		Fog->SetVolumetricFogExtinctionScale(FogBaseVolExt * FMath::Lerp(1.0f, BinocularFogScale, Ease));
+	}
 
 	// One fade value, on real time (hit-stop never stretches it), eased both ways: no stacked camera fades, no pops.
 	MoveTime += RealDelta;
@@ -456,14 +491,23 @@ void AFTBObserverPawn::Tick(float DeltaSeconds)
 		const float SegStart = Seg > 0 ? RunTimes[Seg - 1] : 0.0f;
 		const float T = FMath::Clamp((RunElapsed - SegStart) / FMath::Max(RunTimes[Seg] - SegStart, 0.01f), 0.0f, 1.0f);
 		FVector P = FMath::Lerp(RunPath[Seg], RunPath[Seg + 1], T);
-		P.Z += FMath::Abs(FMath::Sin(RunElapsed * HeadBobHz * UE_PI)) * HeadBobCm;
-		SetActorLocation(P);
-		// Look where you run, then settle back on the valley.
-		const float Settle = FMath::Clamp((RunTotal - RunElapsed) / 0.8f, 0.0f, 1.0f);
 		const IFTBWorldQuery* Q = FTB::Query(this);
 		const UFTBRoundConfig* Config = Q ? Q->FTB_GetConfig() : nullptr;
+		// Follow the ground at standing eye height: the straight waypoint line cut under the hillside, so the camera ran
+		// through waist-high grass (2026-11-22 take, the move to the ridge).
+		if (Config)
+		{
+			P.Z = FMath::Max(P.Z, FTBTerrain::HeightUU(Config->Terrain, P) + RunEyeHeightCm);
+		}
+		P.Z += FMath::Abs(FMath::Sin(RunElapsed * HeadBobHz * UE_PI)) * HeadBobCm;
+		SetActorLocation(P);
+		const float FillEnv = FMath::Clamp(RunElapsed / 0.4f, 0.0f, 1.0f) * FMath::Clamp((RunTotal - RunElapsed) / 0.4f, 0.0f, 1.0f);
+		RunFill->SetIntensity(RunFillCandelas * FillEnv);
+		// Look where you run, then settle back on the valley.
+		const float Settle = FMath::Clamp((RunTotal - RunElapsed) / 0.8f, 0.0f, 1.0f);
 		const float ValleyYaw = (Config && Config->Posts.IsValidIndex(TargetPost)) ? Config->Posts[TargetPost].ViewYaw : 90.0f;
-		const float WantYaw = FMath::Lerp(ValleyYaw, BaseYaw, Settle);
+		// Eyes mostly on the valley while running (2026-11-22 take: looking ahead stared at a post's shadow side).
+		const float WantYaw = FMath::Lerp(ValleyYaw, BaseYaw, Settle * RunLookAhead);
 		ViewYaw += FRotator::NormalizeAxis(WantYaw - ViewYaw) * FMath::Min(1.0f, DeltaSeconds * 5.0f);
 		ViewPitch += (FMath::Lerp(RunPitchArrive, RunPitchDash, Settle) - ViewPitch) * FMath::Min(1.0f, DeltaSeconds * 4.0f);
 		Camera->SetWorldRotation(FRotator(ViewPitch, ViewYaw, 0.0f));
@@ -472,6 +516,7 @@ void AFTBObserverPawn::Tick(float DeltaSeconds)
 			// At the foot of the post: ease to black, take position on top, ease back in.
 			Move = EFTBMove::Entering;
 			MoveTime = 0.0f;
+			RunFill->SetIntensity(0.0f);
 		}
 		return;
 	}

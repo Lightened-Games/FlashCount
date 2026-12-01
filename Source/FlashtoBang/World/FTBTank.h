@@ -69,6 +69,7 @@ private:
 
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USceneComponent> Root;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UProceduralMeshComponent> HullMesh;
+	UPROPERTY(Transient) TArray<TObjectPtr<class UStaticMeshComponent>> Stowage;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USceneComponent> TurretPivot;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UProceduralMeshComponent> TurretMesh;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USceneComponent> BarrelPivot;

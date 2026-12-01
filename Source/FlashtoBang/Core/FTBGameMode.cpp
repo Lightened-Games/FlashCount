@@ -192,6 +192,8 @@ void AFTBGameMode::BeginPlay()
 	Hub->OnShellCalled.AddDynamic(this, &AFTBGameMode::HandleShellCalled);
 	Hub->OnFixPlotted.AddDynamic(this, &AFTBGameMode::HandleFix);
 	Hub->OnPostChanged.AddDynamic(this, &AFTBGameMode::HandlePost);
+	MaxHealth = FMath::Max(1, Config ? Config->ObserverMaxHealth : 3);
+	Health = MaxHealth;
 
 	const FString Lib = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / TEXT("asset-library"));
 	if (FParse::Param(FCommandLine::Get(), TEXT("FTBExportAudio")))
@@ -385,6 +387,8 @@ void AFTBGameMode::TickActive(float DeltaSeconds)
 			const FVector Eye = ObserverEye();
 			const float DistM = FVector::Dist(Eye, Strike.Impact) * 0.01f;
 			const float HorizontalM = FVector::Dist2D(Eye, Strike.Impact) * 0.01f;
+			// Damage first, so listeners of the impact already know whether it hurt.
+			const bool bDead = DamageObserver(Strike, HorizontalM);
 			Hub->OnCounterBatteryImpact.Broadcast(Strike.Impact, Strike.bLethal, DistM);
 			UE_LOG(LogFTB, Log, TEXT("[FTB] Counter-battery %s landed %.0f m from the observer"), Strike.bLethal ? TEXT("LETHAL") : TEXT("ranging"), HorizontalM);
 			if (Strike.bLethal)
@@ -393,11 +397,11 @@ void AFTBGameMode::TickActive(float DeltaSeconds)
 				{
 					if (IFTBFireSource* F = Cast<IFTBFireSource>(A)) { F->FTB_AimAt(FVector::ZeroVector, false); }
 				}
-				if (HorizontalM <= Config->LethalRadiusM && State == EFTBState::Active)
-				{
-					Defeat(EFTBDefeatReason::PostHit);
-					return;
-				}
+			}
+			if (bDead)
+			{
+				Defeat(EFTBDefeatReason::PostHit);
+				return;
 			}
 		}
 	}
@@ -436,10 +440,12 @@ void AFTBGameMode::TickFireDirector(float Now)
 			}
 			S.bFired = true;
 			S.LandTime = Now + Config->CounterBatteryFlightSeconds;
+			S.Shooter = Best;
 			if (Best)
 			{
 				Fire(Best, EFTBFlashKind::CounterBattery, Now);
 			}
+			Hub->OnCounterBatteryFired.Broadcast(Best, S.Impact, S.bLethal);
 		}
 	}
 
@@ -451,6 +457,16 @@ void AFTBGameMode::TickFireDirector(float Now)
 	TArray<TPair<AActor*, EFTBFlashKind>> Candidates;
 	TArray<float> Weights;
 	float Total = 0.0f;
+	// With one tank left, its wrecked mates still cook off but no longer drown it out (2026-11-22 take: 3 wrecks vs 1 tank
+	// gave ~30 s with no usable flash at the end of the round).
+	int32 LiveCount = 0;
+	for (AActor* A : Tanks)
+	{
+		const IFTBFireSource* F = Cast<IFTBFireSource>(A);
+		if (F && F->FTB_IsAlive()) { ++LiveCount; }
+	}
+	const bool bLastKill = LiveCount <= 1 || Kills >= Config->KillsToWin - 1; // one kill from the win (the column has a spare tank)
+	const float CookW = Config->CookOffWeight * (bLastKill ? LastTankCookOffScale : 1.0f);
 	for (AActor* A : Tanks)
 	{
 		const IFTBFireSource* F = Cast<IFTBFireSource>(A);
@@ -464,8 +480,8 @@ void AFTBGameMode::TickFireDirector(float Now)
 		else if (F->FTB_CanCookOff(Now))
 		{
 			Candidates.Add({ A, EFTBFlashKind::CookOff });
-			Weights.Add(Config->CookOffWeight);
-			Total += Config->CookOffWeight;
+			Weights.Add(CookW);
+			Total += CookW;
 		}
 	}
 	if (Candidates.Num() == 0)
@@ -552,6 +568,13 @@ void AFTBGameMode::Fire(AActor* Source, EFTBFlashKind Kind, float Now)
 	if (RecentFlashes.Num() > 12) { RecentFlashes.RemoveAt(0); }
 	HiddenFlashes += Flash.bVisible ? 0 : 1;
 	CookOffFlashes += Kind == EFTBFlashKind::CookOff ? 1 : 0;
+	// G3 pass 5 (reviewer: "no muzzle flash in the busiest frame"): a proof shot on the first visible tank flash after a kill, at a post.
+	if (bShots && Kills >= 1 && Flash.bVisible && (Kind == EFTBFlashKind::Muzzle || Kind == EFTBFlashKind::CounterBattery))
+	{
+		const APlayerController* PC = GetWorld()->GetFirstPlayerController();
+		const IFTBObserver* O = PC && PC->GetPawn() ? Cast<IFTBObserver>(PC->GetPawn()) : nullptr;
+		if (O && !O->Obs_IsRunning()) { Shot(TEXT("muzzle")); }   // the bot's binoculars are never up at a flash (it times first)
+	}
 	NextShotTime = Flash.BoomTime + Rng.FRandRange(Config->GapAfterBoomMin, Config->GapAfterBoomMax);
 	UE_LOG(LogFTB, Verbose, TEXT("[FTB] Flash %d kind=%d dist=%.0fm vis=%.2f"), Flash.Id, static_cast<int32>(Kind), Flash.DistanceM, Flash.Visibility);
 	Hub->OnFlash.Broadcast(Flash);
@@ -697,6 +720,7 @@ void AFTBGameMode::HandlePost(int32 PostIndex, bool bRunning)
 	{
 		++Relocations;
 		if (bShots && Relocations == 1) { Shot(TEXT("run")); }
+		if (bShots) { RunMidShotAt = GetWorld()->GetTimeSeconds() + 2.8f; } // mid-run frame (2026-11-22: run camera and fill check)
 	}
 	else
 	{
@@ -729,6 +753,27 @@ void AFTBGameMode::HandleFix(const FFTBFix& Fix)
 	if (bShots && Fixes == 1) { Shot(TEXT("firstfix")); }
 }
 
+bool AFTBGameMode::DamageObserver(const FPendingStrike& Strike, float HorizontalM)
+{
+	if (State != EFTBState::Active || Health <= 0)
+	{
+		return false;
+	}
+	int32 Damage = 0;
+	if (HorizontalM <= Config->LethalRadiusM) { Damage = Config->DirectHitDamage; }
+	else if (HorizontalM <= Config->ShrapnelRadiusM) { Damage = Config->ShrapnelDamage; }
+	if (Damage <= 0)
+	{
+		return false;
+	}
+	Health = FMath::Max(0, Health - Damage);
+	++HitsTaken;
+	UE_LOG(LogFTB, Log, TEXT("[FTB] Observer hit: %d damage at %.0f m, health %d/%d"), Damage, HorizontalM, Health, MaxHealth);
+	Hub->OnObserverHit.Broadcast(Health, MaxHealth, Strike.Impact, Strike.Shooter.Get());
+	if (bShots && HitsTaken == 1) { Shot(TEXT("hit")); }
+	return Health <= 0;
+}
+
 void AFTBGameMode::Defeat(EFTBDefeatReason Reason)
 {
 	if (State != EFTBState::Active) { return; }
@@ -744,9 +789,9 @@ void AFTBGameMode::Victory()
 
 void AFTBGameMode::LogResult() const
 {
-	UE_LOG(LogFTB, Warning, TEXT("[FTB] RESULT run=%d result=%s reason=%d kills=%d calls=%d time=%.1f fixes=%d meanFixErr=%.0f bestFixErr=%.0f hidden=%d cookoffs=%d traced=%d moves=%d"),
+	UE_LOG(LogFTB, Warning, TEXT("[FTB] RESULT run=%d result=%s reason=%d kills=%d calls=%d time=%.1f fixes=%d meanFixErr=%.0f bestFixErr=%.0f hidden=%d cookoffs=%d traced=%d moves=%d health=%d/%d"),
 		GRunsDone + 1, State == EFTBState::Victory ? TEXT("VICTORY") : TEXT("DEFEAT"), static_cast<int32>(DefeatReason), Kills, Calls, ActiveTime,
-		Fixes, Fixes ? SumFixErrorM / Fixes : -1.0f, BestFixErrorM, HiddenFlashes, CookOffFlashes, TracedCount, Relocations);
+		Fixes, Fixes ? SumFixErrorM / Fixes : -1.0f, BestFixErrorM, HiddenFlashes, CookOffFlashes, TracedCount, Relocations, Health, MaxHealth);
 }
 
 void AFTBGameMode::TickEnd()
@@ -807,6 +852,11 @@ void AFTBGameMode::TickShots()
 		}
 		if (Kills >= 1 && !ShotsTaken.Contains(TEXT("firstkill")) && StateTime > 0.0f) { Shot(TEXT("firstkill")); }
 		if (HiddenFlashes >= 1) { Shot(TEXT("smoke")); }
+		if (RunMidShotAt > 0.0f && GetWorld()->GetTimeSeconds() >= RunMidShotAt)
+		{
+			Shot(FString::Printf(TEXT("run_mid%d"), Relocations));
+			RunMidShotAt = -1.0f;
+		}
 		if (ArriveTime > 0.0f && GetWorld()->GetTimeSeconds() - ArriveTime > 0.6f)
 		{
 			Shot(FString::Printf(TEXT("arrive_post%d"), ArrivedPost));
@@ -837,6 +887,19 @@ void AFTBGameMode::TickShots()
 				Cam.Z = FTBTerrain::HeightUU(Config->Terrain, Cam) + 250.0f;
 				Pawn->SetActorLocation(Cam);
 				O->Obs_TurnToward(Eye - FVector(0, 0, 300.0f), 100000.0f, 1.0f);
+				if (ActiveTime > 4.6f) { Shot(TEXT("tankcam")); }
+				return;
+			}
+			if (TankCam.Equals(TEXT("hill"), ESearchCase::IgnoreCase))
+			{
+				// Standing in the meadow below the ridge post, looking down the hill (row 3 dressing check).
+				const FVector Eye = FTB_GetPostEye(2);
+				FVector Cam = Eye + FVector(-800.0f, 2500.0f, 0.0f);
+				Cam.Z = FTBTerrain::HeightUU(Config->Terrain, Cam) + 170.0f;
+				FVector Look = Cam + FVector(0.0f, 4000.0f, 0.0f);
+				Look.Z = FTBTerrain::HeightUU(Config->Terrain, Look);
+				Pawn->SetActorLocation(Cam);
+				O->Obs_TurnToward(Look, 100000.0f, 1.0f);
 				if (ActiveTime > 4.6f) { Shot(TEXT("tankcam")); }
 				return;
 			}

@@ -60,6 +60,12 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning", meta = (Units = "m/s")) float RunSpeedMps = 18.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning", meta = (Units = "m/s")) float ClimbSpeedMps = 14.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float HeadBobCm = 3.0f;
+	/** Camera height above the ground while running between posts (above the tall meadow grass). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Run") float RunEyeHeightCm = 185.0f;
+	/** Fill light (candelas) on the camera while running; fades with the run. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Run") float RunFillCandelas = 45.0f;
+	/** How much the run camera looks along the run (0) vs at the valley (1 = all along the run). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Run") float RunLookAhead = 0.3f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float HeadBobHz = 3.4f;
 	/** Camera pitch while dashing between posts and on arrival (degrees): level enough to see where you go. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float RunPitchDash = -4.0f;
@@ -72,6 +78,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float DetourClearanceM = 3.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float AimTraceRangeM = 4500.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float BinocularSway = 0.06f;
+	/** Height-fog density multiplier at full binocular zoom (G3 pass 5: the far hills read as a milky wash). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float BinocularFogScale = 0.35f;
 
 private:
 	void SnapToPost(int32 PostIndex);
@@ -82,12 +90,15 @@ private:
 
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USceneComponent> Root;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<class UPointLightComponent> RunFill;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UFTBRangingComponent> Ranging;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UFTBArtilleryComponent> Artillery;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UFTBRadioTraceComponent> RadioTrace;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UFTBGameFeelComponent> GameFeel;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UFTBSoundscapeComponent> Soundscape;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UFTBMarkerComponent> Markers;
+	UPROPERTY(Transient) TObjectPtr<class UExponentialHeightFogComponent> Fog;
+	float FogBaseDensity = 0.0f, FogBaseOpacity = 1.0f, FogBaseVolExt = 1.0f, FogEase = -1.0f;
 
 	float ViewYaw = 90.0f;
 	float ViewPitch = -3.0f;

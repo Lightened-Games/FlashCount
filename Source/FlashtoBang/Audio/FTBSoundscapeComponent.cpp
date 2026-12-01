@@ -28,6 +28,7 @@ void UFTBSoundscapeComponent::BeginPlay()
 		Hub->OnPostTraced.AddDynamic(this, &UFTBSoundscapeComponent::HandleTraced);
 		Hub->OnCounterBatteryRequested.AddDynamic(this, &UFTBSoundscapeComponent::HandleCounterBatteryRequest);
 		Hub->OnCounterBatteryImpact.AddDynamic(this, &UFTBSoundscapeComponent::HandleCounterBatteryImpact);
+		Hub->OnObserverHit.AddDynamic(this, &UFTBSoundscapeComponent::HandleObserverHit);
 		Hub->OnPostChanged.AddDynamic(this, &UFTBSoundscapeComponent::HandlePost);
 		Hub->OnStateChanged.AddDynamic(this, &UFTBSoundscapeComponent::HandleState);
 		Hub->OnCountdown.AddDynamic(this, &UFTBSoundscapeComponent::HandleCountdown);
@@ -49,13 +50,18 @@ void UFTBSoundscapeComponent::EndPlay(const EEndPlayReason::Type Reason)
 void UFTBSoundscapeComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+	Duck = FMath::Min(1.0f, Duck + DeltaTime * (1.0f - DuckLevel) / FMath::Max(DuckSeconds, 0.1f));
+	if (WindLoop)
+	{
+		WindLoop->SetVolumeMultiplier(FMath::Max(0.001f, WindVolume * Master()));
+	}
 	if (EngineLoop)
 	{
 		const IFTBWorldQuery* Q = FTB::Query(this);
 		const float D = Q ? Q->FTB_GetColumnDistanceM() : 99999.0f;
 		const bool bActive = Q && Q->FTB_GetState() == EFTBState::Active;
 		const float Level = bActive ? FMath::Clamp(1.0f - D / EngineAudibleM, 0.0f, 1.0f) : 0.0f;
-		EngineLoop->SetVolumeMultiplier(FMath::Max(0.001f, EngineVolumeNear * Level * Level * MasterVolume));
+		EngineLoop->SetVolumeMultiplier(FMath::Max(0.001f, EngineVolumeNear * Level * Level * Master()));
 	}
 }
 
@@ -81,26 +87,31 @@ void UFTBSoundscapeComponent::HandleBoom(const FFTBFlashEvent& Flash)
 	const int32 Seed = ++SoundSeed;
 	if (Flash.Kind == EFTBFlashKind::CookOff)
 	{
-		FTBSynth::Play(this, FTBSynth::CookOff(Flash.DistanceM, Seed), MasterVolume);
+		FTBSynth::Play(this, FTBSynth::CookOff(Flash.DistanceM, Seed), Master());
 		return;
 	}
-	FTBSynth::Play(this, FTBSynth::Boom(Flash.DistanceM, 1.0f - Flash.Visibility, Seed), MasterVolume);
+	FTBSynth::Play(this, FTBSynth::Boom(Flash.DistanceM, 1.0f - Flash.Visibility, Seed), Master());
 }
 
 void UFTBSoundscapeComponent::HandleWatch(bool bRunning, float Delay, float Range)
 {
-	FTBSynth::Play(this, FTBSynth::WatchClick(!bRunning), MasterVolume);
+	FTBSynth::Play(this, FTBSynth::WatchClick(!bRunning), Master());
 }
 
 void UFTBSoundscapeComponent::HandleShellCalled(const FFTBShell& Shell)
 {
-	FTBSynth::Play(this, FTBSynth::RadioCall(++SoundSeed), MasterVolume * 0.9f);
+	// Radio "shot out", then our battery's guns behind the ridge: the sound that goes with the ring at the called spot.
+	FTBSynth::Play(this, FTBSynth::RadioCall(++SoundSeed), Master() * 0.9f);
+	TWeakObjectPtr<UFTBSoundscapeComponent> Weak(this);
+	const int32 Seed = ++SoundSeed;
+	const float Volume = BatteryReportVolume;
+	PlayDelayed(BatteryReportDelay, [Weak, Seed, Volume]() { if (Weak.IsValid()) { FTBSynth::Play(Weak.Get(), FTBSynth::BatteryReport(Seed), Weak->Master() * Volume); } });
 }
 
 void UFTBSoundscapeComponent::HandleShellIncoming(const FFTBShell& Shell)
 {
 	const float D = Dist(Shell.Target);
-	FTBSynth::Play(this, FTBSynth::Whistle(2.0f), WhistleVolume * MasterVolume * FMath::Clamp(900.0f / FMath::Max(D, 300.0f), 0.25f, 1.0f));
+	FTBSynth::Play(this, FTBSynth::Whistle(2.0f), WhistleVolume * Master() * FMath::Clamp(900.0f / FMath::Max(D, 300.0f), 0.25f, 1.0f));
 }
 
 void UFTBSoundscapeComponent::HandleImpact(FVector Location, bool bKill)
@@ -110,7 +121,7 @@ void UFTBSoundscapeComponent::HandleImpact(FVector Location, bool bKill)
 	const float D = Dist(Location);
 	const int32 Seed = ++SoundSeed;
 	TWeakObjectPtr<UFTBSoundscapeComponent> Weak(this);
-	const float Volume = MasterVolume;
+	const float Volume = Master();
 	PlayDelayed(D / Speed, [Weak, D, Seed, Volume, bKill]()
 	{
 		FTBSynth::Play(Weak.Get(), FTBSynth::Explosion(D, Seed), Volume);
@@ -123,14 +134,14 @@ void UFTBSoundscapeComponent::HandleImpact(FVector Location, bool bKill)
 
 void UFTBSoundscapeComponent::HandleKill(FVector Location, int32 Kills)
 {
-	FTBSynth::Play(this, FTBSynth::KillConfirm(), MasterVolume);
+	FTBSynth::Play(this, FTBSynth::KillConfirm(), Master());
 }
 
 void UFTBSoundscapeComponent::HandleTraced(int32 PostIndex, float Trace, bool bTraced)
 {
-	FTBSynth::Play(this, FTBSynth::Interference(++SoundSeed), MasterVolume);
+	FTBSynth::Play(this, FTBSynth::Interference(++SoundSeed), Master());
 	TWeakObjectPtr<UFTBSoundscapeComponent> Weak(this);
-	const float Volume = MasterVolume;
+	const float Volume = Master();
 	PlayDelayed(0.6f, [Weak, Volume]() { FTBSynth::Play(Weak.Get(), FTBSynth::TurretServo(), Volume * 0.6f); });
 }
 
@@ -139,24 +150,32 @@ void UFTBSoundscapeComponent::HandleCounterBatteryRequest(int32 PostIndex, bool 
 	const IFTBWorldQuery* Q = FTB::Query(this);
 	const float Flight = Q && Q->FTB_GetConfig() ? Q->FTB_GetConfig()->CounterBatteryFlightSeconds : 3.2f;
 	TWeakObjectPtr<UFTBSoundscapeComponent> Weak(this);
-	const float Volume = MasterVolume;
+	const float Volume = Master();
 	PlayDelayed(FMath::Max(0.0f, Flight - 1.6f), [Weak, Volume]() { FTBSynth::Play(Weak.Get(), FTBSynth::Incoming(1.6f), Volume * 0.8f); });
 }
 
 void UFTBSoundscapeComponent::HandleCounterBatteryImpact(FVector Location, bool bLethal, float DistanceM)
 {
+	// Not ducked: the blast that causes the ringing is heard in full.
 	FTBSynth::Play(this, FTBSynth::Explosion(FMath::Max(DistanceM, 20.0f), ++SoundSeed), MasterVolume);
+}
+
+void UFTBSoundscapeComponent::HandleObserverHit(int32 Health, int32 MaxHealth, FVector Impact, AActor* Shooter)
+{
+	// Ears ring and the world goes quiet for a moment; the ringing itself is not ducked.
+	Duck = DuckLevel;
+	FTBSynth::Play(this, FTBSynth::Tinnitus(DuckSeconds + 0.4f), MasterVolume * TinnitusVolume);
 }
 
 void UFTBSoundscapeComponent::HandlePost(int32 PostIndex, bool bRunning)
 {
 	if (bRunning)
 	{
-		FTBSynth::Play(this, FTBSynth::Footsteps(6.0f, ++SoundSeed), MasterVolume * 0.8f);
+		FTBSynth::Play(this, FTBSynth::Footsteps(6.0f, ++SoundSeed), Master() * 0.8f);
 	}
 	else
 	{
-		FTBSynth::Play(this, FTBSynth::Arrival(++SoundSeed), MasterVolume);
+		FTBSynth::Play(this, FTBSynth::Arrival(++SoundSeed), Master());
 	}
 }
 
@@ -164,17 +183,17 @@ void UFTBSoundscapeComponent::HandleState(EFTBState NewState, EFTBState OldState
 {
 	if (NewState == EFTBState::Victory)
 	{
-		FTBSynth::Play(this, FTBSynth::Victory(), MasterVolume);
+		FTBSynth::Play(this, FTBSynth::Victory(), Master());
 	}
 	else if (NewState == EFTBState::Defeat)
 	{
-		FTBSynth::Play(this, FTBSynth::Defeat(), MasterVolume);
+		FTBSynth::Play(this, FTBSynth::Defeat(), Master());
 	}
 }
 
 void UFTBSoundscapeComponent::HandleCountdown(int32 SecondsLeft)
 {
-	FTBSynth::Play(this, FTBSynth::CountdownTick(SecondsLeft <= 0), MasterVolume);
+	FTBSynth::Play(this, FTBSynth::CountdownTick(SecondsLeft <= 0), Master());
 }
 
 void UFTBSoundscapeComponent::HandleInput(FName KeyId, bool bSimulated)
@@ -182,6 +201,6 @@ void UFTBSoundscapeComponent::HandleInput(FName KeyId, bool bSimulated)
 	if (KeyId == FTB::KeyBinoculars)
 	{
 		bBinoUp = !bBinoUp;
-		FTBSynth::Play(this, FTBSynth::BinocularsUp(bBinoUp), MasterVolume);
+		FTBSynth::Play(this, FTBSynth::BinocularsUp(bBinoUp), Master());
 	}
 }

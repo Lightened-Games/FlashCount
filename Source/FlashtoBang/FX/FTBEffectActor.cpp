@@ -69,7 +69,8 @@ void AFTBEffectActor::Configure(EFTBEffect InKind, float InIntensity, int32 Seed
 		FlashSeconds = Kind == EFTBEffect::TankKill ? 0.45f : 0.22f;
 	}
 
-	if (Kind != EFTBEffect::ArrivalDust && Intensity > 0.02f)
+	const bool bQuiet = Kind == EFTBEffect::ArrivalDust || Kind == EFTBEffect::HitDebris;
+	if (!bQuiet && Intensity > 0.02f)
 	{
 		Flare = NewObject<UStaticMeshComponent>(this);
 		Flare->SetStaticMesh(FTBArt::PlaneMesh());
@@ -93,8 +94,8 @@ void AFTBEffectActor::Configure(EFTBEffect InKind, float InIntensity, int32 Seed
 	Light->RegisterComponent();
 	LightPeak = (bFlash ? MuzzleLightCandela : ExplosionLightCandela) * Intensity;
 	LightSeconds = FlashSeconds * 1.4f;
-	Light->SetAttenuationRadius(Kind == EFTBEffect::ArrivalDust ? 10.0f : 9000.0f);
-	if (Kind == EFTBEffect::ArrivalDust)
+	Light->SetAttenuationRadius(bQuiet ? 10.0f : 9000.0f);
+	if (bQuiet)
 	{
 		LightPeak = 0.0f;
 	}
@@ -120,12 +121,18 @@ void AFTBEffectActor::Configure(EFTBEffect InKind, float InIntensity, int32 Seed
 	{
 		const float Big = Kind == EFTBEffect::CounterBattery ? 1.25f : 1.0f;
 		P = FFTBEmitterParams();
-		P.Lifetime = 2.6f; P.SizeStart = 700.0f * Big; P.SizeEnd = 2600.0f * Big; P.Velocity = FVector(0, 0, 1300); P.VelocityJitter = FVector(500, 500, 400);
-		P.Gravity = 900.0f; P.Drag = 0.4f; P.OpacityPeak = 0.9f; P.SpawnRadius = 250.0f; P.Tint = FLinearColor(0.42f, 0.34f, 0.26f); P.FadeIn = 0.05f;
-		AddEmitter(static_cast<int32>(EFTBMat::Dirt), P, Seed, 10);
+		// G3 pass 6 (reviewer: "the impact reads as a dark blue-grey ball"): a tall dirt geyser with thrown clods, then a
+		// lighter, warm dust pall (was a cool grey smoke sphere).
+		P.Lifetime = 2.4f; P.SizeStart = 420.0f * Big; P.SizeEnd = 1900.0f * Big; P.Velocity = FVector(0, 0, 2100); P.VelocityJitter = FVector(260, 260, 650);
+		P.Gravity = 1100.0f; P.Drag = 0.35f; P.OpacityPeak = 0.95f; P.SpawnRadius = 140.0f; P.Tint = FLinearColor(0.44f, 0.35f, 0.25f); P.FadeIn = 0.03f;
+		AddEmitter(static_cast<int32>(EFTBMat::Dirt), P, Seed, 16);
 		P = FFTBEmitterParams();
-		P.Lifetime = 6.0f; P.SizeStart = 1200.0f * Big; P.SizeEnd = 3600.0f * Big; P.Velocity = FVector(150, 0, 250); P.VelocityJitter = FVector(200, 200, 80);
-		P.Drag = 0.3f; P.OpacityPeak = 0.7f; P.SpawnRadius = 300.0f; P.Tint = FLinearColor(0.5f, 0.5f, 0.52f); P.SpinDegPerSec = 10.0f;
+		P.Lifetime = 1.9f; P.SizeStart = 90.0f * Big; P.SizeEnd = 120.0f * Big; P.Velocity = FVector(0, 0, 1700); P.VelocityJitter = FVector(900, 900, 700);
+		P.Gravity = 1600.0f; P.OpacityPeak = 1.0f; P.SpawnRadius = 120.0f; P.Tint = FLinearColor(0.22f, 0.17f, 0.12f); P.FadeIn = 0.0f; P.SpinDegPerSec = 200.0f;
+		AddEmitter(static_cast<int32>(EFTBMat::Dirt), P, Seed + 4, 20);
+		P = FFTBEmitterParams();
+		P.Lifetime = 5.5f; P.SizeStart = 800.0f * Big; P.SizeEnd = 3000.0f * Big; P.Velocity = FVector(150, 0, 320); P.VelocityJitter = FVector(220, 220, 90);
+		P.Drag = 0.3f; P.OpacityPeak = 0.5f; P.SpawnRadius = 260.0f; P.Tint = FLinearColor(0.62f, 0.56f, 0.47f); P.SpinDegPerSec = 10.0f;
 		AddEmitter(static_cast<int32>(EFTBMat::Smoke), P, Seed + 1, 5);
 		MaxLife = 7.0f;
 		if (Kind == EFTBEffect::TankKill)
@@ -156,6 +163,17 @@ void AFTBEffectActor::Configure(EFTBEffect InKind, float InIntensity, int32 Seed
 		P.Drag = 1.5f; P.OpacityPeak = 0.5f; P.SpawnRadius = 60.0f; P.Tint = FLinearColor(0.5f, 0.44f, 0.36f);
 		AddEmitter(static_cast<int32>(EFTBMat::Dirt), P, Seed, 6);
 		MaxLife = 1.8f;
+		break;
+	case EFTBEffect::HitDebris:
+		// Clods thrown up by the blast come down around the observer, then a dust veil drifts across.
+		P.Lifetime = 1.5f; P.SizeStart = 26.0f * Intensity; P.SizeEnd = 40.0f * Intensity; P.Velocity = FVector(0, 0, 250); P.VelocityJitter = FVector(380, 380, 220);
+		P.Gravity = 1500.0f; P.OpacityPeak = 1.0f; P.SpawnRadius = 240.0f; P.Tint = FLinearColor(0.3f, 0.24f, 0.18f); P.FadeIn = 0.0f; P.SpinDegPerSec = 160.0f;
+		AddEmitter(static_cast<int32>(EFTBMat::Dirt), P, Seed, 22);
+		P = FFTBEmitterParams();
+		P.Lifetime = 2.6f; P.SizeStart = 260.0f; P.SizeEnd = 1100.0f; P.Velocity = FVector(0, 0, 60); P.VelocityJitter = FVector(160, 160, 40);
+		P.Drag = 0.8f; P.OpacityPeak = 0.42f * Intensity; P.SpawnRadius = 260.0f; P.Tint = FLinearColor(0.52f, 0.46f, 0.38f); P.SpinDegPerSec = 12.0f;
+		AddEmitter(static_cast<int32>(EFTBMat::Smoke), P, Seed + 1, 4);
+		MaxLife = 3.0f;
 		break;
 	}
 	SetActorTickEnabled(true);

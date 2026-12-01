@@ -18,6 +18,8 @@ class UHorizontalBox;
 class UOverlay;
 class UFontFace;
 class UFTBHUDStyle;
+class UOverlay;
+class UHorizontalBox;
 struct FCompositeFont;
 
 UENUM()
@@ -51,6 +53,8 @@ protected:
 	UFUNCTION() void HandleInput(FName KeyId, bool bSimulated);
 	UFUNCTION() void HandlePrompt(FName PromptId);
 	UFUNCTION() void HandleVignette(float Strength, FLinearColor Colour);
+	UFUNCTION() void HandleCounterBatteryFired(AActor* InShooter, FVector Impact, bool bLethal);
+	UFUNCTION() void HandleObserverHit(int32 Health, int32 MaxHealth, FVector Impact, AActor* InShooter);
 
 private:
 	struct FLegendRow { FName Id; TObjectPtr<UTextBlock> Key; TObjectPtr<UTextBlock> Label; float Lit = 0.0f; };
@@ -69,6 +73,9 @@ private:
 	void BuildCentre();
 	void BuildBanner();
 	void BuildEndScreen();
+	void BuildDamage();
+	/** Places the edge arrow toward the shooter while it is off screen. */
+	void UpdateShooterArrow(float Dt);
 	FTag MakeTag(const FLinearColor& RuleColour);
 
 	UTextBlock* Txt(const FText& Text, int32 Size, const FLinearColor& Colour, EFTBHudFont Font, int32 Tracking = 0);
@@ -107,6 +114,13 @@ private:
 	// Top-right: bridge ETA.
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> EtaLabel;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> EtaText;
+	// Top-right, under the clock: observer health.
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> HealthLabel;
+	UPROPERTY(Transient) TArray<TObjectPtr<UImage>> HealthPips;
+	UPROPERTY(Transient) TObjectPtr<UHorizontalBox> HealthRow;
+	// Damage: red hurt flash and the edge arrow toward the shooter.
+	UPROPERTY(Transient) TObjectPtr<UImage> HurtFlash;
+	UPROPERTY(Transient) TObjectPtr<UOverlay> ShooterArrow;
 	// Bottom-right: stopwatch, range, post chip.
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> WatchText;
 	UPROPERTY(Transient) TObjectPtr<UTextBlock> RangeText;
@@ -123,6 +137,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UWidget> PromptPanel;
 	UPROPERTY(Transient) TObjectPtr<UImage> FadeImage;
 	UPROPERTY(Transient) TArray<TObjectPtr<UWidget>> CornerPanels;
+	UPROPERTY(Transient) TObjectPtr<UWidget> WatchPanel;
 	// Banner.
 	UPROPERTY(Transient) TArray<TObjectPtr<UImage>> BannerBand;
 	UPROPERTY(Transient) TArray<TObjectPtr<UImage>> PromptBand;
@@ -153,11 +168,19 @@ private:
 	TArray<FTag> WreckTags;
 	TArray<FShellTag> ShellTags;
 	TArray<FPopup> Popups;
+	FTag SpottedTag;
+	TWeakObjectPtr<AActor> Shooter;
+	float SpottedUntil = -100.0f;
+	float HurtAlpha = 0.0f;
+	/** 1 right after a hit, decays: the lost pip flashes and the row jolts. */
+	float HealthHit = 0.0f;
 
 	FFTBFix LastFix;
 	float LastDelay = 0.0f;
 	float LastRange = 0.0f;
 	float WatchFlashAlpha = 0.0f;
+	float WatchHold = 0.0f;
+	float WatchAlpha = 0.0f;
 	float WatchStartTime = 0.0f;
 	float BannerTime = 0.0f;
 	float BannerDuration = 0.0f;
@@ -168,6 +191,11 @@ private:
 	float Vignette = 0.0f;
 	FLinearColor VignetteColour = FLinearColor::Red;
 	float KillPop = 0.0f;
+	/** Bridge clock as shown: frozen at the end (win = the value before the winning kill), so HUD and end card agree. */
+	float EtaShown = -1.0f;
+	float EtaGainPop = 0.0f;
+	float KillBannerAt = -1.0f;
+	FText KillBannerBase;
 	float PostTagsUntil = 0.0f;
 	float LastVisibleFlash = -100.0f;
 	float LastPromptRepeat = -100.0f;

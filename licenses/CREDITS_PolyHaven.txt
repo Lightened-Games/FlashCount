@@ -13,3 +13,37 @@ island_tree_02         by Rob Tuytel, Rico Cilliers    https://polyhaven.com/a/i
 tree_small_02          by Rico Cilliers                https://polyhaven.com/a/tree_small_02   used for: second broadleaf tree cards (baked)
 shrub_04               by Rico Cilliers                https://polyhaven.com/a/shrub_04   used for: bush cards (baked)
 fir_sapling_medium     by Rob Tuytel, Rico Cilliers    https://polyhaven.com/a/fir_sapling_medium   used for: conifer tree cards (baked; tallest fir of the set)
+grass_medium_01        by Rob Tuytel, Rico Cilliers    https://polyhaven.com/a/grass_medium_01   used for: grass clumps (near ground cover)
+grass_medium_02        by Rico Cilliers                https://polyhaven.com/a/grass_medium_02   used for: grass clumps (near ground cover)
+weed_plant_02          by Rob Tuytel, Rico Cilliers    https://polyhaven.com/a/weed_plant_02   used for: weeds
+nettle_plant           by Rob Tuytel, Rico Cilliers    https://polyhaven.com/a/nettle_plant   used for: nettles
+fern_02                by Rob Tuytel, Rico Cilliers    https://polyhaven.com/a/fern_02   used for: ferns
+dandelion_01           by Rob Tuytel, Rico Cilliers    https://polyhaven.com/a/dandelion_01   used for: dandelions
+shrub_01               by Rico Cilliers                https://polyhaven.com/a/shrub_01   used for: flowering bush
+shrub_02               by Rico Cilliers                https://polyhaven.com/a/shrub_02   used for: bush
+shrub_03               by Rico Cilliers                https://polyhaven.com/a/shrub_03   used for: low bush
+rock_moss_set_01       by Kless Gyzen                  https://polyhaven.com/a/rock_moss_set_01   used for: mossy rocks
+rock_moss_set_02       by Kless Gyzen                  https://polyhaven.com/a/rock_moss_set_02   used for: mossy rocks
+rock_07                by Jenelle van Heerden          https://polyhaven.com/a/rock_07   used for: rock
+rock_09                by Jenelle van Heerden          https://polyhaven.com/a/rock_09   used for: rock
+boulder_01             by Rico Cilliers                https://polyhaven.com/a/boulder_01   used for: boulder
+stone_01               by Dario Barresi, Rico Cilliers https://polyhaven.com/a/stone_01   used for: stones
+tree_stump_01          by Rob Tuytel                   https://polyhaven.com/a/tree_stump_01   used for: stump
+tree_stump_02          by Rob Tuytel                   https://polyhaven.com/a/tree_stump_02   used for: stump
+dead_tree_trunk        by Rob Tuytel                   https://polyhaven.com/a/dead_tree_trunk   used for: fallen trunk
+dry_branches_medium_01 by Rico Cilliers                https://polyhaven.com/a/dry_branches_medium_01   used for: dry branches
+vintage_radio_transceiver by Mateusz Sadek                https://polyhaven.com/a/vintage_radio_transceiver   used for: the observer's field radio
+wooden_military_crate  by Prabhjinder Singh            https://polyhaven.com/a/wooden_military_crate   used for: crates at the posts
+old_military_crate     by Jack Mava                    https://polyhaven.com/a/old_military_crate   used for: crates at the posts
+ammo_box               by DanKit                       https://polyhaven.com/a/ammo_box   used for: ammo box at the posts
+metal_jerrycan_green   by Ulan Cabanilla               https://polyhaven.com/a/metal_jerrycan_green   used for: jerrycan at the posts
+wooden_ladder          by Miroslav Turura              https://polyhaven.com/a/wooden_ladder   used for: ladder up the haystack
+Lantern_01             by Rajil Jose Macatangay        https://polyhaven.com/a/Lantern_01   used for: storm lantern at the posts
+Barrel_02              by Jorge Camacho                https://polyhaven.com/a/Barrel_02   used for: barrels at the posts and farms
+bolt_action_rifle_7_62 by Mateusz Sadek                https://polyhaven.com/a/bolt_action_rifle_7_62   used for: the observer's rifle
+cement_bag             by PierreB3D                    https://polyhaven.com/a/cement_bag   used for: sacks (sandbag stand-ins) at the haystack
+fir_tree_01            by Rob Tuytel, Rico Cilliers    https://polyhaven.com/a/fir_tree_01   used for: 3D firs in the valley (Nanite)
+pine_tree_01           by Rob Tuytel, Rico Cilliers    https://polyhaven.com/a/pine_tree_01   used for: 3D pines in the valley (Nanite)
+island_tree_01         by Rob Tuytel, Rico Cilliers    https://polyhaven.com/a/island_tree_01   used for: 3D broadleaf trees in the valley (Nanite)
+island_tree_03         by Rob Tuytel, Rico Cilliers    https://polyhaven.com/a/island_tree_03   used for: 3D broadleaf trees in the valley (Nanite)
+grass_bermuda_01       by Rico Cilliers                https://polyhaven.com/a/grass_bermuda_01   used for: dense grass on field edges and verges

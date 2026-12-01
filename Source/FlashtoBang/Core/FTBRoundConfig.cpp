@@ -22,7 +22,8 @@ UFTBRoundConfig::UFTBRoundConfig()
 	};
 	Posts = {
 		Post(TEXT("Church"), LOCTEXT("PostChurch", "CHURCH"), EFTBPostKind::ChurchTower, FVector2D(-65.0f, 110.0f), 19.7f, 92.0f, FVector2D(5.9f, 0.5f), 5.5f),
-		Post(TEXT("Haystack"), LOCTEXT("PostHay", "HAYSTACK"), EFTBPostKind::Haystack, FVector2D(0.0f, 72.0f), 5.55f, 92.0f, FVector2D(-6.8f, 2.6f), 6.2f),
+		// Haystack eye 1.85 m over the rick top (was 0.8 m: the unlit top filled half the view, user 2026-11-19).
+		Post(TEXT("Haystack"), LOCTEXT("PostHay", "HAYSTACK"), EFTBPostKind::Haystack, FVector2D(0.0f, 72.0f), 6.6f, 92.0f, FVector2D(-6.8f, 2.6f), 6.2f),
 		Post(TEXT("Ridge"), LOCTEXT("PostRidge", "RIDGE"), EFTBPostKind::Ridge, FVector2D(78.0f, 22.0f), 1.9f, 100.0f, FVector2D(-6.8f, -2.0f), 6.0f),
 	};
 

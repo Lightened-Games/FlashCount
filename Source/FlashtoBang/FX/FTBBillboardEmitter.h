@@ -58,6 +58,8 @@ public:
 	bool HasLiveParticles() const;
 	/** Extra wind applied to every particle (uu/s). */
 	FVector Wind = FVector::ZeroVector;
+	/** Translucent sort priority of every particle (higher draws later, on top). */
+	int32 SortPriority = 0;
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 

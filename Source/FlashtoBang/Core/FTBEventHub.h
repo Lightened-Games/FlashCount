@@ -18,6 +18,8 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FFTBKillSignal, FVector, Location, 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FFTBTraceSignal, int32, PostIndex, float, Trace, bool, bTraced);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FFTBCounterBatteryRequest, int32, PostIndex, bool, bLethal);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FFTBCounterBatteryImpact, FVector, Location, bool, bLethal, float, DistanceToObserverM);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FFTBCounterBatteryFired, AActor*, Shooter, FVector, Impact, bool, bLethal);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_FourParams(FFTBObserverHit, int32, Health, int32, MaxHealth, FVector, Impact, AActor*, Shooter);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FFTBPostSignal, int32, PostIndex, bool, bRunning);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FFTBInputSignal, FName, KeyId, bool, bSimulated);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FFTBPromptSignal, FName, PromptId);
@@ -46,6 +48,10 @@ public:
 	UPROPERTY(BlueprintAssignable) FFTBTraceSignal OnPostTraced;
 	UPROPERTY(BlueprintAssignable) FFTBCounterBatteryRequest OnCounterBatteryRequested;
 	UPROPERTY(BlueprintAssignable) FFTBCounterBatteryImpact OnCounterBatteryImpact;
+	/** A tank fired a counter-battery round at the observer (the shooter is marked "SPOTTED YOU" until it lands). */
+	UPROPERTY(BlueprintAssignable) FFTBCounterBatteryFired OnCounterBatteryFired;
+	/** The observer took damage (Health already reduced; 0 = dead). Shooter may be null. */
+	UPROPERTY(BlueprintAssignable) FFTBObserverHit OnObserverHit;
 	UPROPERTY(BlueprintAssignable) FFTBPostSignal OnPostChanged;
 	/** Every player (or bot) input, so the legend row can light up. */
 	UPROPERTY(BlueprintAssignable) FFTBInputSignal OnInput;

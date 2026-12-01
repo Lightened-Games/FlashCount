@@ -1,4 +1,4 @@
-// Flash to Bang - game mode: 4-state loop (Ready 3-2-1-GO / Active / Victory / Defeat), world build, fire director
+﻿// Flash to Bang - game mode: 4-state loop (Ready 3-2-1-GO / Active / Victory / Defeat), world build, fire director
 // (one report in the air at a time), smoke occlusion, shell resolution, counter-battery, -autoplay and QA flags.
 
 #pragma once
@@ -50,6 +50,8 @@ public:
 	virtual bool FTB_ResolveShell(const FVector& Impact, float KillRadiusUU) override;
 	virtual void FTB_GetWrecks(TArray<FVector>& Out) const override { Out = Wrecks; }
 	virtual bool FTB_IsCountdownLocked() const override { return State != EFTBState::Active; }
+	virtual int32 FTB_GetHealth() const override { return Health; }
+	virtual int32 FTB_GetMaxHealth() const override { return MaxHealth; }
 	virtual float FTB_GetColumnDistanceM() const override;
 	virtual int32 FTB_GetPostCount() const override;
 	virtual FText FTB_GetPostName(int32 PostIndex) const override;
@@ -63,6 +65,8 @@ public:
 	/** Flash brightness lost per smoke column crossed (multiplier) and the visibility below which it is not seen. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float FlashOcclusionPerColumn = 0.4f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float FlashHiddenBelow = 0.3f;
+	/** Cook-off weight multiplier once one tank is left (the last tank keeps firing; 2026-11-22). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float LastTankCookOffScale = 0.2f;
 	/** Each burning wreck thickens the valley haze: every flash loses this fraction of its brightness per wreck. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float HazePerWreck = 0.16f;
 	/** Chance per burning wreck that a drift of its smoke crosses the line of sight (flash dimmed by SmokeDriftDim). */
@@ -113,7 +117,11 @@ private:
 		bool bFired = false;
 		float LandTime = 0.0f;
 		FVector Impact = FVector::ZeroVector;
+		TWeakObjectPtr<AActor> Shooter;
 	};
+
+	/** Shrapnel or a direct hit on the observer; returns true when it killed. */
+	bool DamageObserver(const FPendingStrike& Strike, float HorizontalM);
 
 	UPROPERTY(Transient) TObjectPtr<UFTBEventHub> Hub;
 	UPROPERTY(Transient) TObjectPtr<UFTBRoundConfig> Config;
@@ -127,6 +135,9 @@ private:
 	float ActiveTime = 0.0f;
 	int32 LastCountdown = -1;
 	int32 Kills = 0;
+	int32 Health = 3;
+	int32 MaxHealth = 3;
+	int32 HitsTaken = 0;
 	int32 Calls = 0;
 	float BestFixErrorM = -1.0f;
 	float SumFixErrorM = 0.0f;
@@ -153,4 +164,5 @@ private:
 	int32 Relocations = 0;
 	int32 ArrivedPost = 0;
 	float ArriveTime = -1.0f;
+	float RunMidShotAt = -1.0f;
 };

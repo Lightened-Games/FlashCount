@@ -30,7 +30,7 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Type") TSoftObjectPtr<UFontFace> BoldFace;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Type") int32 LabelSize = 28;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Type") int32 BodySize = 28;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Type") int32 HeadlineSize = 51;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Type") int32 HeadlineSize = 44;   // was 51 (user 2026-11-21: "just resize HUD"); 44 is the RULES §7 floor for values
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Type") int32 LabelTracking = 110;
 	/** Crisp edge on every glyph: a thin dark outline plus a soft drop shadow, readable over sky, brick or fog. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Type") int32 OutlineSize = 0;
@@ -42,15 +42,17 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") float Margin = 36.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") float TopScrim = 210.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") float BottomScrim = 260.0f;
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") float ProgressWidth = 176.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") float ProgressWidth = 118.0f;   // was 150 (user 2026-11-21: "just resize HUD")   // user 2026-11-21: boxes a little shorter (was 176)
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") float ChipShear = -14.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") TSoftObjectPtr<UTexture2D> BinocularMask;
 	/** Soft-edged dark backing behind each corner group, so text never sits on bare brick, sky or fog. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") TSoftObjectPtr<UTexture2D> PanelTexture;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") FLinearColor PanelColour = FLinearColor(0.0f, 0.004f, 0.008f, 0.58f);
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") FMargin PanelPadding = FMargin(18.0f, 11.0f);
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") FMargin PanelPadding = FMargin(14.0f, 10.0f);   // was (12, 11) (user 2026-11-21: "just resize HUD")   // was 18 px sides (user 2026-11-21)
 	/** Bottom-right group keeps this width so changing lines never shift it. */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") float BottomRightMinWidth = 390.0f;
+	/** Render scale of the corner plates and the stopwatch plate, pinned at their screen corner (user 2026-11-21: "make it smaller"; below the RULES §7 28 px floor on purpose). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") float CornerScale = 0.8f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") float BottomRightMinWidth = 270.0f;   // was 330 (user 2026-11-21: "just resize HUD")   // was 390 (user 2026-11-21: boxes a little shorter)
 	/** Screen dim under the end panel (the ending camera shot stays visible). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Layout") float EndDimAlpha = 0.38f;
 

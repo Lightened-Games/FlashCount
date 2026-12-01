@@ -8,6 +8,8 @@
 #include "Components/PointLightComponent.h"
 #include "Engine/World.h"
 #include "ProceduralMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 
 namespace
 {
@@ -63,7 +65,6 @@ void AFTBTank::BuildParts(FFTBMeshData& Hull, FFTBMeshData& Tracks, FFTBMeshData
 		AddBox(Hull, FTransform(FVector(0, S * 138, 141)), FVector(328, 30, 4), 1.5f, UV);           // fender
 		AddBox(Hull, FTransform(FVector(70, S * 140, 156)), FVector(42, 18, 12), 3.0f, UV);           // tool box
 		AddBox(Hull, FTransform(FVector(-120, S * 141, 152)), FVector(60, 14, 8), 2.0f, UV);          // pioneer tools
-		AddBox(Hull, FTransform(FVector(-302, S * 70, 140)), FVector(10, 22, 30), 3.0f, UV);          // jerry cans
 		AddCylinder(Hull, FTransform(FRotator(-90, 0, 0), FVector(330, S * 92, 150)), 9.0f, 5.0f, 10, true, -1.0f, UV); // headlights
 	}
 	// --- Tracks, wheels, exhausts, grills (dark steel) ---
@@ -126,6 +127,27 @@ void AFTBTank::InitTank(const FFTBRoadPath* InRoad, const FFTBTerrainParams& InT
 	FTBMesh::Commit(TurretMesh, 0, Turret, FTBArt::Mat(EFTBMat::Steel), false);
 	FTBMesh::Commit(TurretMesh, 1, TurretDark, FTBArt::Mat(EFTBMat::SteelDark), false);
 	FTBMesh::Commit(BarrelMesh, 0, Barrel, FTBArt::Mat(EFTBMat::Steel), false);
+	// G3 pass 6 (reviewer: tank is a key asset, raise its detail): scanned CC0 stowage on the hull (Poly Haven
+	// jerrycans on the rear plate, a crate and a sack on the engine deck). Hidden when the tank brews up.
+	auto Stow = [this](const TCHAR* Name, const FVector& Loc, const FRotator& Rot, float Scale)
+	{
+		UStaticMesh* M = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/FlashtoBang/Models/%s.%s"), Name, Name));
+		if (!M) { return; }
+		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
+		C->SetStaticMesh(M);
+		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->SetupAttachment(HullMesh);
+		C->SetRelativeLocation(Loc);
+		C->SetRelativeRotation(Rot);
+		C->SetRelativeScale3D(FVector(Scale));
+		C->RegisterComponent();
+		Stowage.Add(C);
+	};
+	Stow(TEXT("SM_FTB_Jerrycan"), FVector(-318, -70, 108), FRotator(0, 90, 0), 1.1f);
+	Stow(TEXT("SM_FTB_Jerrycan"), FVector(-318, 70, 108), FRotator(0, 90, 0), 1.1f);
+	Stow(TEXT("SM_FTB_CrateWood"), FVector(-215, 52, 174), FRotator(0, 4, 0), 0.65f);
+	Stow(TEXT("SM_FTB_Sack"), FVector(-232, -56, 174), FRotator(0, 80, 0), 1.2f);
+	Stow(TEXT("SM_FTB_Sack"), FVector(-200, -60, 186), FRotator(0, 97, 4), 1.1f);
 	if (SilhouetteInflateCm > 0.0f)
 	{
 		// Unfogged translucent shell: invisible up close, a dark rim-lit silhouette through the valley fog.
@@ -150,9 +172,10 @@ void AFTBTank::InitTank(const FFTBRoadPath* InRoad, const FFTBTerrainParams& InT
 	DustTrail->SetRelativeLocation(FVector(-340, 0, 40));
 	DustTrail->RegisterComponent();
 	FFTBEmitterParams Dust;
-	Dust.Rate = 2.5f; Dust.MaxParticles = 14; Dust.Lifetime = 4.5f; Dust.SizeStart = 350.0f; Dust.SizeEnd = 1300.0f;
-	Dust.Velocity = FVector(0, 0, 60); Dust.VelocityJitter = FVector(80, 80, 30); Dust.Drag = 0.5f; Dust.OpacityPeak = 0.42f;
-	Dust.SpawnRadius = 120.0f; Dust.Tint = FLinearColor(0.62f, 0.56f, 0.46f); Dust.SpinDegPerSec = 12.0f;
+	// Pass 6 (G3: "tank barely readable at zoom"): a denser, darker trail marks the tank at 1 km.
+	Dust.Rate = 3.5f; Dust.MaxParticles = 20; Dust.Lifetime = 4.5f; Dust.SizeStart = 380.0f; Dust.SizeEnd = 1400.0f;
+	Dust.Velocity = FVector(0, 0, 60); Dust.VelocityJitter = FVector(80, 80, 30); Dust.Drag = 0.5f; Dust.OpacityPeak = 0.58f;
+	Dust.SpawnRadius = 120.0f; Dust.Tint = FLinearColor(0.5f, 0.42f, 0.32f); Dust.SpinDegPerSec = 12.0f;
 	DustTrail->Setup(FTBArt::Mat(EFTBMat::Dirt), Dust, Seed + 11);
 	DustTrail->Wind = WindUU * 0.5f;
 
@@ -288,6 +311,7 @@ bool AFTBTank::FTB_ApplyShellImpact(const FVector& Impact, float KillRadiusUU, f
 
 void AFTBTank::BecomeWreck(float Now)
 {
+	for (UStaticMeshComponent* C : Stowage) { if (C) { C->SetVisibility(false); } }
 	bWrecked = true;
 	bDriving = false;
 	WreckTime = Now;
@@ -318,11 +342,13 @@ void AFTBTank::BecomeWreck(float Now)
 
 	WreckFire = NewObject<UFTBBillboardEmitter>(this);
 	WreckFire->SetupAttachment(Root);
-	WreckFire->SetRelativeLocation(FVector(-120, 0, 190));
+	WreckFire->SetRelativeLocation(FVector(-120, 0, 170));
+	// G3 pass 5: the smoke column drew over the flame and hid it. Fire sorts after the smoke (additive on top).
+	WreckFire->SortPriority = 10;
 	WreckFire->RegisterComponent();
 	FFTBEmitterParams Fire;
-	Fire.Rate = 9.0f; Fire.MaxParticles = 16; Fire.Lifetime = 1.0f; Fire.SizeStart = 280.0f; Fire.SizeEnd = 520.0f;
-	Fire.Velocity = FVector(0, 0, 260); Fire.VelocityJitter = FVector(60, 60, 60); Fire.OpacityPeak = 1.0f; Fire.Emissive = 2.4f;
+	Fire.Rate = 14.0f; Fire.MaxParticles = 24; Fire.Lifetime = 1.1f; Fire.SizeStart = 430.0f; Fire.SizeEnd = 760.0f;   // G3 2026-11-21: flame must read at 1 km
+	Fire.Velocity = FVector(0, 0, 260); Fire.VelocityJitter = FVector(60, 60, 60); Fire.OpacityPeak = 1.0f; Fire.Emissive = 3.4f;   // RULES §4 cap 3.5
 	Fire.SpawnRadius = 110.0f; Fire.FadeIn = 0.1f;
 	WreckFire->Setup(FTBArt::Mat(EFTBMat::Fire), Fire, Rng.RandHelper(9999));
 	WreckFire->SetEmitting(true);
@@ -330,10 +356,10 @@ void AFTBTank::BecomeWreck(float Now)
 
 	SmokeColumn = NewObject<UFTBBillboardEmitter>(this);
 	SmokeColumn->SetupAttachment(Root);
-	SmokeColumn->SetRelativeLocation(FVector(-60, 0, 300));
+	SmokeColumn->SetRelativeLocation(FVector(-60, 0, 650));   // pass 5: starts above the flame (was 300), so the fire base shows
 	SmokeColumn->RegisterComponent();
 	FFTBEmitterParams Smoke;
-	Smoke.Rate = 4.2f; Smoke.MaxParticles = 52; Smoke.Lifetime = 12.0f; Smoke.LifetimeJitter = 0.2f; Smoke.SizeStart = 800.0f; Smoke.SizeEnd = SmokeMaxRadiusM * 210.0f;
+	Smoke.Rate = 4.2f; Smoke.MaxParticles = 52; Smoke.Lifetime = 12.0f; Smoke.LifetimeJitter = 0.2f; Smoke.SizeStart = 520.0f; Smoke.SizeEnd = SmokeMaxRadiusM * 210.0f;
 	Smoke.Velocity = FVector(0, 0, 520); Smoke.VelocityJitter = FVector(90, 90, 90); Smoke.Drag = 0.08f; Smoke.OpacityPeak = 0.88f;
 	Smoke.SpawnRadius = 150.0f; Smoke.Tint = FLinearColor(0.16f, 0.16f, 0.165f); Smoke.FadeIn = 0.06f; Smoke.SpinDegPerSec = 9.0f; Smoke.PhaseSpan = 0.9f;
 	SmokeColumn->Setup(FTBArt::Mat(EFTBMat::Smoke), Smoke, Rng.RandHelper(9999));

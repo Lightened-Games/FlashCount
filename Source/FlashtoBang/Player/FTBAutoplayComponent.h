@@ -48,6 +48,8 @@ public:
 	/** Skip flashes near a shell already in flight. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float ShellOverlapRadiusM = 90.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float StuckSeconds = 10.0f;
+	/** Hidden booms in a row before the bot moves to another post (2026-11-22: a 30 s stall in a recorded take, the last tank hidden by wreck smoke). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") int32 HiddenBeforeMove = 2;
 	/** Raise the binoculars on the timed flash while waiting for the boom (a person studies the spot). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") bool bBinocularsWhileTiming = true;
 	/** Time flashes even while both shells are in the air, then wait (tracking the lead) for a free gun. */
@@ -87,4 +89,6 @@ private:
 	FRandomStream Rng;
 	int32 FlashesSeen = 0;
 	int32 FlashesTimed = 0;
+	/** Booms in a row whose flash the bot could not see (smoke); at HiddenBeforeMove it changes post for a clear line. */
+	int32 HiddenStreak = 0;
 };

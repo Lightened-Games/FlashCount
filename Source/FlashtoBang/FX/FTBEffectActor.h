@@ -17,7 +17,9 @@ enum class EFTBEffect : uint8
 	ShellImpact,
 	TankKill,
 	CounterBattery,
-	ArrivalDust
+	ArrivalDust,
+	/** Dirt clods and dust raining past the observer after a close hit. */
+	HitDebris
 };
 
 UCLASS()

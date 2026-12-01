@@ -37,6 +37,10 @@ const TCHAR* FTBArt::MatPath(EFTBMat Which)
 	case EFTBMat::Silhouette: return TEXT("/Game/FlashtoBang/Materials/M_FTB_Silhouette.M_FTB_Silhouette");
 	case EFTBMat::Broadleaf2: return TEXT("/Game/FlashtoBang/Materials/MI_FTB_Broadleaf2.MI_FTB_Broadleaf2");
 	case EFTBMat::Reeds:      return TEXT("/Game/FlashtoBang/Materials/MI_FTB_Reeds.MI_FTB_Reeds");
+	case EFTBMat::FieldGreen: return TEXT("/Game/FlashtoBang/Materials/MI_FTB_FieldGreen.MI_FTB_FieldGreen");
+	case EFTBMat::FieldHay:   return TEXT("/Game/FlashtoBang/Materials/MI_FTB_FieldHay.MI_FTB_FieldHay");
+	case EFTBMat::FieldPlough: return TEXT("/Game/FlashtoBang/Materials/MI_FTB_FieldPlough.MI_FTB_FieldPlough");
+	case EFTBMat::FieldStubble: return TEXT("/Game/FlashtoBang/Materials/MI_FTB_FieldStubble.MI_FTB_FieldStubble");
 	default:                  return TEXT("");
 	}
 }
@@ -70,4 +74,22 @@ UStaticMesh* FTBArt::PlaneMesh()
 		Plane.Reset(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane")));
 	}
 	return Plane.Get();
+}
+
+UStaticMesh* FTBArt::Model(const TCHAR* Name)
+{
+	static TMap<FName, TStrongObjectPtr<UStaticMesh>> Cache;
+	const FName Key(Name);
+	if (const TStrongObjectPtr<UStaticMesh>* Found = Cache.Find(Key))
+	{
+		return Found->Get();
+	}
+	const FString Path = FString::Printf(TEXT("/Game/FlashtoBang/Models/%s.%s"), Name, Name);
+	UStaticMesh* Loaded = LoadObject<UStaticMesh>(nullptr, *Path);
+	if (!Loaded)
+	{
+		UE_LOG(LogFTB, Error, TEXT("[FTB] Missing model %s - run Tools/bake_gltf.py and build_content.ps1 -Stages models"), *Path);
+	}
+	Cache.Add(Key, TStrongObjectPtr<UStaticMesh>(Loaded));
+	return Loaded;
 }

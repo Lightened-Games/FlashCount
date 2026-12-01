@@ -57,6 +57,11 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "CounterBattery") float RangingShortM = 48.0f;
 	/** Lethal round kills the observer within this radius of the post (metres). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "CounterBattery") float LethalRadiusM = 30.0f;
+	/** Observer health in hits. A round inside LethalRadiusM deals DirectHitDamage, inside ShrapnelRadiusM ShrapnelDamage. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Health") int32 ObserverMaxHealth = 3;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Health") int32 DirectHitDamage = 3;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Health") int32 ShrapnelDamage = 1;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Health", meta = (Units = "m")) float ShrapnelRadiusM = 90.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Terrain") FFTBTerrainParams Terrain;
 };

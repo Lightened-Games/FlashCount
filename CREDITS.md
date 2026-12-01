@@ -16,3 +16,6 @@ CC-BY assets are credited to their authors as the licence requires. CC0 assets n
 | /Game/FlashtoBang/Textures/green_metal_rust_* | green_metal_rust 1K | Rob Tuytel / Poly Haven | https://polyhaven.com/a/green_metal_rust | CC0 1.0 | Yes | Textures/PolyHaven/green_metal_rust | tanks, wrecks |
 | /Game/FlashtoBang/UI/Fonts/FF_FTB_Medium, FF_FTB_Bold | Barlow Condensed Medium + SemiBold | Jeremy Tribby (The Barlow Project) | https://fonts.google.com/specimen/Barlow+Condensed | SIL OFL 1.1 | Yes | Fonts/BarlowCondensed (+ OFL.txt) | HUD |
 | /Engine/BasicShapes/Plane | plane mesh under our materials | Epic Games | — | Unreal Engine built-in | n/a | none required | billboards, markers |
+| Tank (machine, script-generated per RULES §1) | `FTBTank::BuildParts` + Poly Haven `green_metal_rust` | hull, sloped glacis, fenders, tool boxes, 5 road wheels a side, turret and mantlet, scanned CC0 stowage (jerrycans, crate, sacks), dust trail, burnt wreck state | 38 (4,4,4,5,5,4) |
+
+Some 3D models (plants, rocks and props, named `SM_*` after their Poly Haven ids) are from [Poly Haven](https://polyhaven.com) under CC0 1.0. Powered by Poly Haven.

@@ -62,6 +62,7 @@ void UFTBBillboardEmitter::SpawnOne()
 		Mesh->SetUsingAbsoluteRotation(true);
 		Mesh->SetUsingAbsoluteScale(true);
 		Mesh->SetupAttachment(this);
+		Mesh->SetTranslucentSortPriority(SortPriority);
 		Mesh->RegisterComponent();
 		P->MID = UMaterialInstanceDynamic::Create(Material, Mesh);
 		Mesh->SetMaterial(0, P->MID);

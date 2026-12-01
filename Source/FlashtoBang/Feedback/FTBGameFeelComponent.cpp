@@ -25,6 +25,7 @@ void UFTBGameFeelComponent::BeginPlay()
 		Hub->OnCounterBatteryImpact.AddDynamic(this, &UFTBGameFeelComponent::HandleCounterBattery);
 		Hub->OnPostChanged.AddDynamic(this, &UFTBGameFeelComponent::HandlePost);
 		Hub->OnTankKilled.AddDynamic(this, &UFTBGameFeelComponent::HandleKill);
+		Hub->OnObserverHit.AddDynamic(this, &UFTBGameFeelComponent::HandleObserverHit);
 		bBound = true;
 	}
 }
@@ -89,6 +90,10 @@ void UFTBGameFeelComponent::HandleKill(FVector Location, int32 Kills)
 
 void UFTBGameFeelComponent::HandleCounterBattery(FVector Location, bool bLethal, float DistanceM)
 {
+	if (FTB::Now(this) - LastHurtTime < 0.05f)
+	{
+		return; // this round hurt: HandleObserverHit already played the full hit
+	}
 	const float Near = FMath::Clamp(1.0f - DistanceM / 150.0f, 0.0f, 1.0f);
 	if (Near <= 0.0f)
 	{
@@ -100,6 +105,26 @@ void UFTBGameFeelComponent::HandleCounterBattery(FVector Location, bool bLethal,
 	if (UFTBEventHub* Hub = FTB::Hub(this))
 	{
 		Hub->OnVignette.Broadcast(CounterBatteryVignette * (0.5f + 0.5f * Near), FLinearColor(0.85f, 0.1f, 0.08f));
+	}
+}
+
+void UFTBGameFeelComponent::HandleObserverHit(int32 Health, int32 MaxHealth, FVector Impact, AActor* Shooter)
+{
+	LastHurtTime = FTB::Now(this);
+	HitStop(HurtHitStopSeconds);
+	Shake(UFTBShakeHeavy::StaticClass(), HurtShakeScale);
+	if (UFTBEventHub* Hub = FTB::Hub(this))
+	{
+		Hub->OnVignette.Broadcast(1.0f, FLinearColor(0.85f, 0.1f, 0.08f));
+	}
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const APlayerController* PC = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+	if (PC && PC->PlayerCameraManager)
+	{
+		const FVector Eye = PC->PlayerCameraManager->GetCameraLocation();
+		const FRotator View = PC->PlayerCameraManager->GetCameraRotation();
+		const FVector Ahead = FRotator(0.0f, View.Yaw, 0.0f).Vector();
+		AFTBEffectActor::Spawn(GetWorld(), EFTBEffect::HitDebris, Eye + Ahead * 420.0f + FVector(0, 0, 180), 1.0f, MaxHealth * 7 + Health);
 	}
 }
 

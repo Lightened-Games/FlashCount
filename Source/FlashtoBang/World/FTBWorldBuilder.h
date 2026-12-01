@@ -1,4 +1,4 @@
-// Flash to Bang - builds the valley from code (P35/P40 pattern): terrain, road, river, bridge, the three posts,
+﻿// Flash to Bang - builds the valley from code (P35/P40 pattern): terrain, road, river, bridge, the three posts,
 // farms, town, hedgerows and trees, all skinned with the CC0 surface instances. Deterministic per seed.
 
 #pragma once
@@ -11,6 +11,7 @@
 #include "FTBWorldBuilder.generated.h"
 
 class UProceduralMeshComponent;
+class UInstancedStaticMeshComponent;
 class UFTBRoundConfig;
 struct FFTBRoadPath;
 
@@ -47,6 +48,8 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float FineCellM = 8.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float CoarseCellM = 32.0f;
+	/** Belfry storm lantern (G3 pass 5), a warm practical inside RULES Â§4 70-260 cd. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float BelfryLanternCd = 180.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") FVector2D TerrainMinM = FVector2D(-2600.0f, -700.0f);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") FVector2D TerrainMaxM = FVector2D(2600.0f, 3300.0f);
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") FVector2D FineMinM = FVector2D(-420.0f, -320.0f);
@@ -64,8 +67,54 @@ public:
 	/** Width of the muddy margin on each river bank (metres). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning") float BankWidthM = 7.0f;
 
+	/** Row 3 dressing (2026-11-21): meadow patches per square metre near the posts (0-1). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Dressing") float MeadowNearDensity = 1.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Dressing") float MeadowFarDensity = 0.8f;
+	/** Grid step of the meadow patches (metres; one 2.3 m patch per cell at full density). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Dressing") float MeadowCellM = 2.0f;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Dressing") int32 HillRockClusters = 70;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Dressing") int32 HillBushes = 140;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Dressing") int32 ValleyRocks = 260;
+	/** Bush thickets across the valley floor (read through the binoculars around the column). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Dressing") int32 ValleyThickets = 420;
+	/** G3 (2026-11-21): dressing groups (thickets, outcrops, flower beds, deadwood, hedge runs) in each raised post's forward view. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Dressing") int32 NearViewGroups = 170;
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Dressing") float FarFoliageM = 1300.0f;
+	/** G3: card copses and hedge runs in each raised post's forward view. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Dressing") int32 NearViewCopses = 90;   // pass 6: 48 left the wide views sparse (G3)
+	/** Pass 7 (user 2026-11-21: "the trees and grass looks very bad"): trees within this distance of any post are scanned 3D
+	 *  Nanite trees (Poly Haven CC0); further out they stay baked cards. ~1.2 km covers the binocular range to the road. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Dressing") float Tree3DRangeM = 100000.0f;   // 2026-11-21 (user: "trees on mountain looks fake"): every tree is 3D now; the hills read full again through FarCopseFromM copses
+	/** Past this distance from every post a 3D tree spot grows a copse of 2-4 more (a lone scanned tree is thinner than the old card). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tuning|Dressing") float FarCopseFromM = 2000.0f;
+
 private:
 	void BuildTerrain(const FFTBTerrainParams& T);
+	/** A tree at ground point G: a scanned 3D Nanite tree within Tree3DRangeM of a post, else a baked card in Set. */
+	void Tree(FFTBMeshSet& Set, const FVector& G, float HeightM, bool bConifer, bool bTrunk, FRandomStream& Rng);
+	const FFTBTerrainParams* TerrainForTrees = nullptr;
+	int32 Trees3D = 0;
+	int32 TreeCards = 0;
+	/** Scanned CC0 meshes (Poly Haven, /Game/FlashtoBang/Models) as Nanite instances: meadow, rocks, bushes, wood, post props. */
+	void BuildDressing(const UFTBRoundConfig& Config, const FFTBRoadPath& Road, const FFTBTerrainParams& T, FRandomStream& Rng);
+	/** One instance of a model, seated on the terrain at PM (metres), tilted toward the slope by SlopeAlign (0-1). */
+	void Place(const TCHAR* Model, const FVector2D& PM, float Yaw, float Scale, const FFTBTerrainParams& T, bool bShadow = true, float SinkCm = 0.0f, float SlopeAlign = 0.6f, float ZOffsetCm = 0.0f);
+	UInstancedStaticMeshComponent* DressComp(const TCHAR* Model, bool bShadow);
+	/** True when a tall thing at PM would stand in a post's forward view within MaxM metres. */
+	bool InPostView(const FVector2D& PM, float MaxM, float LateralSlack = 1.2f) const;
+	/** G3 fix (2026-11-21): true when a thing TopM tall at PM stays under every post's line of sight to the ground
+	 *  behind it (eye to ground 25-1500 m further along the same bearing), so it can dress a forward view safely. Only ground within 40 m of the road counts. */
+	bool UnderPostSightlines(const FVector2D& PM, float TopM, const FFTBTerrainParams& T, const FFTBRoadPath& Road) const;
+	/** Footprint of every built house or barn (centre and half size in metres, yaw), for base dressing and fences. */
+	struct FHouseSpot { FVector2D CentreM; FVector2D HalfM; float Yaw = 0.0f; };
+	TArray<FHouseSpot> HouseSpots;
+	/** G3 pass 3: polygonal fields across the posts' view (corners in metres, counter-clockwise from the near left;
+	 *  fill 0 grass, 1 flowers, 2 rough, 3 ploughed, 4 stubble). */
+	struct FFieldSpot { FVector2D Corners[4]; int32 Fill = 0; };
+	static FVector2D FieldPoint(const FFieldSpot& F, float U, float W);
+	TArray<FFieldSpot> FieldSpots;
+	void BuildFields(const FFTBRoadPath& Road, const FFTBTerrainParams& T, FFTBMeshSet& Env, FFTBMeshSet& Foliage, FRandomStream& Rng);
+	TArray<FFTBPostRow> PostRows;
 	void BuildRoad(const FFTBRoadPath& Road, const FFTBTerrainParams& T, FFTBMeshSet& Set) const;
 	void BuildRiver(const FFTBTerrainParams& T, FFTBMeshSet& Set) const;
 	void BuildRiverBanks(const FFTBTerrainParams& T, const FFTBRoadPath& Road, FFTBMeshSet& Set, FFTBMeshSet& Foliage, FRandomStream& Rng) const;
@@ -77,5 +126,8 @@ private:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UProceduralMeshComponent> TerrainMesh;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UProceduralMeshComponent> EnvMesh;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UProceduralMeshComponent> FoliageMesh;
+	/** Trees past FarFoliageM from the posts: no shadow (their long card shadows streaked the far hills once the haze thinned, G3 2026-11-21). */
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UProceduralMeshComponent> FarFoliageMesh;
 	TArray<FVector2D> Occupied;
+	UPROPERTY(VisibleAnywhere) TMap<FName, TObjectPtr<UInstancedStaticMeshComponent>> Dressing;
 };

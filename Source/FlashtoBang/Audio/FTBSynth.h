@@ -30,6 +30,10 @@ namespace FTBSynth
 	FLASHTOBANG_API FBuffer Defeat();
 	FLASHTOBANG_API FBuffer BinocularsUp(bool bUp);
 	FLASHTOBANG_API FBuffer KillConfirm();
+	/** Our own battery firing far behind the hill: a soft double thump right after the radio call. */
+	FLASHTOBANG_API FBuffer BatteryReport(int32 Seed);
+	/** Ringing ears after a close blast: a high whine with a slow beat, fading over Seconds. */
+	FLASHTOBANG_API FBuffer Tinnitus(float Seconds);
 	/** Loopable beds. */
 	FLASHTOBANG_API FBuffer WindBed(float Seconds, int32 Seed);
 	FLASHTOBANG_API FBuffer EngineBed(float Seconds, int32 Seed);

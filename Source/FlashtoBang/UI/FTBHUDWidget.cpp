@@ -1,6 +1,7 @@
 // Flash to Bang - HUD built in C++.
 
 #include "UI/FTBHUDWidget.h"
+#include "FlashtoBang.h"
 #include "UI/FTBHUDStyle.h"
 #include "Components/FTBArtilleryComponent.h"
 #include "Components/FTBRadioTraceComponent.h"
@@ -229,10 +230,12 @@ void UFTBHUDWidget::BuildTree()
 	WidgetTree->RootWidget = Root;
 
 	BuildScrims();
+	BuildDamage();
 	BuildCentre();
 	FixTag = MakeTag(Style->Accent);
 	LeadTag = MakeTag(Style->Accent);
 	BridgeTag = MakeTag(Style->Danger);
+	SpottedTag = MakeTag(Style->Danger);
 	for (int32 i = 0; i < 3; ++i) { PostTags.Add(MakeTag(Style->TextDim)); }
 	for (int32 i = 0; i < 5; ++i) { WreckTags.Add(MakeTag(A(Style->TextDim, 0.6f))); }
 	BuildTopLeft();
@@ -310,7 +313,8 @@ void UFTBHUDWidget::BuildCentre()
 void UFTBHUDWidget::BuildTopLeft()
 {
 	TopLeftBox = WidgetTree->ConstructWidget<UVerticalBox>(UVerticalBox::StaticClass());
-	ObjectiveLabel = Txt(LOCTEXT("ObjectiveLabel", "STOP THE COLUMN"), Style->LabelSize, Style->TextDim, EFTBHudFont::Medium, Style->LabelTracking);
+	// Minimal HUD (user 2026-11-21: "make it more minimalistic"): each corner is one label over one value.
+	ObjectiveLabel = Txt(LOCTEXT("ObjectiveLabel", "TANKS"), Style->LabelSize, Style->TextDim, EFTBHudFont::Medium, Style->LabelTracking);
 	TopLeftBox->AddChildToVerticalBox(ObjectiveLabel);
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	KillsText = Txt(FText::AsNumber(0), Style->HeadlineSize, Style->Text, EFTBHudFont::Light);
@@ -318,15 +322,19 @@ void UFTBHUDWidget::BuildTopLeft()
 	KillsTotal = Txt(FText::FromString(TEXT(" / 4")), Style->BodySize, Style->TextDim, EFTBHudFont::Light);
 	if (UHorizontalBoxSlot* S = Pad(Row->AddChildToHorizontalBox(KillsTotal), FMargin(4, 0, 0, 10))) { S->SetVerticalAlignment(VAlign_Bottom); }
 	Pad(TopLeftBox->AddChildToVerticalBox(Row), FMargin(0, -4, 0, 2));
+	// Progress line kept: it mirrors the health row in the top-right so the two clusters stay equal height.
 	UHorizontalBox* Line = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
 	ProgressFill = Blk(Style->Accent, FVector2D(0.0f, 2.0f));
 	ProgressRest = Blk(Style->Track, FVector2D(Style->ProgressWidth, 2.0f));
 	Line->AddChildToHorizontalBox(ProgressFill);
 	Line->AddChildToHorizontalBox(ProgressRest);
-	TopLeftBox->AddChildToVerticalBox(Line);
+	// Equal height with the top-right plate: the line drops to the level of the health row (measured 2026-11-21: TL was
+	// ~43 px shorter at 1080p).
+	Pad(TopLeftBox->AddChildToVerticalBox(Line), FMargin(0, 40, 0, 0));
 	UWidget* TL = Panel(TopLeftBox);
 	CornerPanels.Add(TL);
 	Place(TL, FAnchors(0, 0), FVector2D(0, 0), FVector2D(Style->Margin - Style->PanelPadding.Left, 22.0f));
+	TL->SetRenderTransformPivot(FVector2D(0.0f, 0.0f)); TL->SetRenderScale(FVector2D(Style->CornerScale));
 }
 
 void UFTBHUDWidget::BuildTopRight()
@@ -336,9 +344,22 @@ void UFTBHUDWidget::BuildTopRight()
 	if (UVerticalBoxSlot* S = Col->AddChildToVerticalBox(EtaLabel)) { S->SetHorizontalAlignment(HAlign_Right); }
 	EtaText = Txt(FText::FromString(TEXT("01:30")), Style->HeadlineSize, Style->Text, EFTBHudFont::Light);
 	if (UVerticalBoxSlot* S = Pad(Col->AddChildToVerticalBox(EtaText), FMargin(0, -4, 0, 0))) { S->SetHorizontalAlignment(HAlign_Right); }
+	// Health: a labelled row of pips, one per hit the observer can take.
+	HealthRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass());
+	HealthLabel = Txt(LOCTEXT("HealthLabel", "HEALTH"), Style->LabelSize, Style->TextDim, EFTBHudFont::Medium, Style->LabelTracking);
+	if (UHorizontalBoxSlot* S = HealthRow->AddChildToHorizontalBox(HealthLabel)) { S->SetVerticalAlignment(VAlign_Center); }
+	for (int32 i = 0; i < 5; ++i)
+	{
+		UImage* Pip = Blk(Style->Text, FVector2D(22.0f, 9.0f)); // was 30x12 (user 2026-11-21: "just resize HUD")
+		if (UHorizontalBoxSlot* S = Pad(HealthRow->AddChildToHorizontalBox(Pip), FMargin(i == 0 ? 12.0f : 5.0f, 0, 0, 0))) { S->SetVerticalAlignment(VAlign_Center); }
+		HealthPips.Add(Pip);
+	}
+	// Health bar stays (user 2026-11-21: "give a health bar"); a lasting red edge also marks a wounded observer.
+	if (UVerticalBoxSlot* S = Pad(Col->AddChildToVerticalBox(HealthRow), FMargin(0, 2, 0, 0))) { S->SetHorizontalAlignment(HAlign_Right); }
 	UWidget* TR = Panel(Col);
 	CornerPanels.Add(TR);
 	Place(TR, FAnchors(1, 0), FVector2D(1, 0), FVector2D(-(Style->Margin - Style->PanelPadding.Right), 22.0f));
+	TR->SetRenderTransformPivot(FVector2D(1.0f, 0.0f)); TR->SetRenderScale(FVector2D(Style->CornerScale));
 }
 
 void UFTBHUDWidget::BuildBottomRight()
@@ -360,18 +381,21 @@ void UFTBHUDWidget::BuildBottomRight()
 	ChipText = Txt(FText::GetEmpty(), Style->LabelSize, Style->Text, EFTBHudFont::Medium, 150);
 	ChipText->SetJustification(ETextJustify::Right);
 	if (UOverlaySlot* S = Chip->AddChildToOverlay(ChipText)) { S->SetHorizontalAlignment(HAlign_Fill); S->SetVerticalAlignment(VAlign_Center); S->SetPadding(FMargin(0, 3)); }
-	if (UVerticalBoxSlot* S = Col->AddChildToVerticalBox(Chip)) { S->SetHorizontalAlignment(HAlign_Fill); }
 	BatteryText = Txt(FText::GetEmpty(), Style->LabelSize, Style->TextDim, EFTBHudFont::Medium, Style->LabelTracking);
-	BatteryText->SetJustification(ETextJustify::Right);
-	if (UVerticalBoxSlot* S = Pad(Col->AddChildToVerticalBox(BatteryText), FMargin(0, 8, 0, 0))) { S->SetHorizontalAlignment(HAlign_Fill); }
-	// Fixed width, every line filled and right-justified: the lines change length, and right-aligned slots drew the
-	// longest battery line past the screen edge.
+	// Minimal HUD (user 2026-11-21): no third corner cluster. The stopwatch is a small transient plate at bottom centre
+	// (the kit key flash is off in play, so the slot is free), shown only while timing and for a moment after a fix.
+	// The post chip and battery line are gone: TRACED and "Battery reloading" already arrive as banner / prompt, and the
+	// fix range sits on the fix tag in the world.
+	WatchText->SetJustification(ETextJustify::Center);
+	RangeText->SetJustification(ETextJustify::Center);
+	Chip->SetVisibility(ESlateVisibility::Collapsed);
 	USizeBox* Fixed = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass());
-	Fixed->SetWidthOverride(Style->BottomRightMinWidth);
+	Fixed->SetMinDesiredWidth(Style->BottomRightMinWidth * 0.6f);
 	Fixed->SetContent(Col);
-	UWidget* BR = Panel(Fixed);
-	CornerPanels.Add(BR);
-	Place(BR, FAnchors(1, 1), FVector2D(1, 1), FVector2D(-(Style->Margin - Style->PanelPadding.Right), -28.0f));
+	WatchPanel = Panel(Fixed);
+	WatchPanel->SetRenderOpacity(0.0f);
+	Place(WatchPanel, FAnchors(0.5f, 1.0f), FVector2D(0.5f, 1.0f), FVector2D(0.0f, -28.0f));
+	WatchPanel->SetRenderTransformPivot(FVector2D(0.5f, 1.0f)); WatchPanel->SetRenderScale(FVector2D(Style->CornerScale));
 }
 
 void UFTBHUDWidget::BuildLegend()
@@ -419,6 +443,42 @@ void UFTBHUDWidget::BuildBanner()
 	if (UVerticalBoxSlot* S = BannerBox->AddChildToVerticalBox(BannerSub)) { S->SetHorizontalAlignment(HAlign_Center); }
 	BannerBox->SetVisibility(ESlateVisibility::HitTestInvisible);
 	Place(BannerBox, FAnchors(0.5f, 0.3f), FVector2D(0.5f, 0.5f), FVector2D::ZeroVector);
+}
+
+void UFTBHUDWidget::BuildDamage()
+{
+	// Full-screen red hurt flash (above the scene, under the corner plates built later).
+	HurtFlash = Blk(FLinearColor(0.75f, 0.04f, 0.02f, 0.38f), FVector2D(8.0f));
+	HurtFlash->SetRenderOpacity(0.0f);
+	if (UCanvasPanelSlot* S = Root->AddChildToCanvas(HurtFlash)) { S->SetAnchors(FAnchors(0, 0, 1, 1)); S->SetOffsets(FMargin(0)); }
+
+	// Edge arrow toward the tank that fired at you: a chevron of two strokes, rotated to point at it.
+	ShooterArrow = WidgetTree->ConstructWidget<UOverlay>(UOverlay::StaticClass());
+	ShooterArrow->SetVisibility(ESlateVisibility::HitTestInvisible);
+	const float Len = 44.0f, Thick = 9.0f, Angle = 38.0f;
+	const float Dy = 0.5f * Len * FMath::Sin(FMath::DegreesToRadians(Angle));
+	for (int32 Layer = 0; Layer < 2; ++Layer)
+	{
+		for (int32 i = 0; i < 2; ++i)
+		{
+			// Dark under-stroke first, so the arrow reads on bright sky and on dark ground.
+			const bool bShadow = Layer == 0;
+			UImage* Bar = Blk(bShadow ? FLinearColor(0.0f, 0.0f, 0.0f, 0.55f) : Style->Danger, bShadow ? FVector2D(Len + 6.0f, Thick + 6.0f) : FVector2D(Len, Thick));
+			if (UOverlaySlot* S = ShooterArrow->AddChildToOverlay(Bar)) { S->SetHorizontalAlignment(HAlign_Center); S->SetVerticalAlignment(VAlign_Center); }
+			FWidgetTransform T;
+			T.Translation = FVector2D(0.0f, i == 0 ? -Dy : Dy);
+			T.Angle = i == 0 ? Angle : -Angle;
+			Bar->SetRenderTransform(T);
+		}
+	}
+	ShooterArrow->SetRenderOpacity(0.0f);
+	ShooterArrow->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
+	if (UCanvasPanelSlot* S = Root->AddChildToCanvas(ShooterArrow))
+	{
+		S->SetAnchors(FAnchors(0, 0));
+		S->SetAlignment(FVector2D(0.5f, 0.5f));
+		S->SetAutoSize(true);
+	}
 }
 
 void UFTBHUDWidget::BuildEndScreen()
@@ -507,6 +567,8 @@ void UFTBHUDWidget::NativeConstruct()
 	Hub->OnInput.AddDynamic(this, &UFTBHUDWidget::HandleInput);
 	Hub->OnPrompt.AddDynamic(this, &UFTBHUDWidget::HandlePrompt);
 	Hub->OnVignette.AddDynamic(this, &UFTBHUDWidget::HandleVignette);
+	Hub->OnCounterBatteryFired.AddDynamic(this, &UFTBHUDWidget::HandleCounterBatteryFired);
+	Hub->OnObserverHit.AddDynamic(this, &UFTBHUDWidget::HandleObserverHit);
 	bBound = true;
 }
 
@@ -518,6 +580,7 @@ void UFTBHUDWidget::NativeDestruct()
 		Hub->OnWatch.RemoveAll(this); Hub->OnFixPlotted.RemoveAll(this); Hub->OnShellCalled.RemoveAll(this); Hub->OnShellImpact.RemoveAll(this);
 		Hub->OnTankKilled.RemoveAll(this); Hub->OnPostTraced.RemoveAll(this); Hub->OnPostChanged.RemoveAll(this); Hub->OnInput.RemoveAll(this);
 		Hub->OnPrompt.RemoveAll(this); Hub->OnVignette.RemoveAll(this);
+		Hub->OnCounterBatteryFired.RemoveAll(this); Hub->OnObserverHit.RemoveAll(this);
 	}
 	bBound = false;
 	Super::NativeDestruct();
@@ -577,16 +640,24 @@ void UFTBHUDWidget::HandleState(EFTBState NewState, EFTBState OldState)
 		if (!bWin)
 		{
 			Reason = (Q && Q->FTB_GetDefeatReason() == EFTBDefeatReason::PostHit)
-				? LOCTEXT("PostReason", "They traced your radio and shelled your post. Move after two calls.")
+				? LOCTEXT("PostReason", "They traced your radio and their shells found you. Move after two calls.")
 				: LOCTEXT("BridgeReason", "A tank reached the bridge. Lead the shells further ahead.");
 		}
 		EndReason->SetText(Reason);
 		if (Q)
 		{
+			// Every stat is labelled and reads the same source as the HUD (reviewer 2026-11-21: "the final stat card time
+			// says 1:13, but the hud bridge time says 0:38"): the card showed unlabelled elapsed play time next to the HUD's
+			// bridge countdown. The time stat is now the bridge clock itself, frozen at the end.
 			const float Best = Q->FTB_GetBestFixErrorM();
-			EndStats->SetText(FText::Format(LOCTEXT("EndStats", "{0} / {1} TANKS     {2} CALLS     {3}     BEST FIX {4}"),
+			const bool bCrossed = !bWin && Q->FTB_GetDefeatReason() != EFTBDefeatReason::PostHit;
+			const float Shown = EtaShown >= 0.0f ? EtaShown : Q->FTB_GetBridgeEta(); // the HUD clock's last in-play value
+			const FText Bridge = Clock(bCrossed ? 0.0f : Shown);
+			EndStats->SetText(FText::Format(LOCTEXT("EndStats", "{0} / {1} TANKS    {2} CALLS    BRIDGE {3}    BEST FIX {4}"),
 				FText::AsNumber(Q->FTB_GetKills()), FText::AsNumber(Q->FTB_GetKillsToWin()), FText::AsNumber(Q->FTB_GetCalls()),
-				Clock(Q->FTB_GetActiveTime()), Best >= 0.0f ? Metres(Best) : LOCTEXT("NoFix", "NONE")));
+				Bridge, Best >= 0.0f ? FText::Format(LOCTEXT("FixOff", "{0} OFF"), Metres(Best)) : LOCTEXT("NoFix", "NONE")));
+			UE_LOG(LogFTB, Log, TEXT("[FTB] End card: %s | HUD bridge %s (true ETA %.1f s), kills %d/%d, calls %d, best fix err %.1f m"),
+				*EndStats->GetText().ToString(), *Clock(bCrossed ? 0.0f : Shown).ToString(), Q->FTB_GetBridgeEta(), Q->FTB_GetKills(), Q->FTB_GetKillsToWin(), Q->FTB_GetCalls(), Best);
 		}
 	}
 }
@@ -626,6 +697,7 @@ void UFTBHUDWidget::HandleWatch(bool bRunning, float Delay, float Range)
 	{
 		LastDelay = Delay;
 		LastRange = Range;
+		WatchHold = 2.6f; // the result stays readable a moment, then the plate leaves
 	}
 }
 
@@ -657,6 +729,10 @@ void UFTBHUDWidget::HandleFix(const FFTBFix& Fix)
 
 void UFTBHUDWidget::HandleShellCalled(const FFTBShell& Shell)
 {
+	// The fix and its LEAD were used by this call; only the shell's own ring and countdown stay.
+	LastFix.bValid = false;
+	// The "put the cross on the LEAD ring" hint is done: let it fade now.
+	PromptDuration = FMath::Min(PromptDuration, PromptTime + 0.3f);
 	FShellTag* Free = nullptr;
 	for (FShellTag& T : ShellTags) { if (!T.bUsed) { Free = &T; break; } }
 	if (!Free)
@@ -700,7 +776,9 @@ void UFTBHUDWidget::HandleKill(FVector Location, int32 Kills)
 	const int32 Left = Q ? Q->FTB_GetKillsToWin() - Kills : 0;
 	if (Left > 0)
 	{
-		ShowBanner(LOCTEXT("TankDown", "TANK DOWN"), Left == 1 ? LOCTEXT("OneMore", "One more") : FText::Format(LOCTEXT("NMore", "{0} more"), FText::AsNumber(Left)), Style->Accent, Style->EventBannerSeconds);
+		KillBannerBase = Left == 1 ? LOCTEXT("OneMore", "One more") : FText::Format(LOCTEXT("NMore", "{0} more"), FText::AsNumber(Left));
+		KillBannerAt = FTB::Now(this);
+		ShowBanner(LOCTEXT("TankDown", "TANK DOWN"), KillBannerBase, Style->Accent, Style->EventBannerSeconds);
 	}
 }
 
@@ -738,6 +816,31 @@ void UFTBHUDWidget::HandlePrompt(FName PromptId)
 void UFTBHUDWidget::HandleVignette(float Strength, FLinearColor Colour)
 {
 	Vignette = FMath::Max(Vignette, Strength);
+}
+
+void UFTBHUDWidget::HandleCounterBatteryFired(AActor* InShooter, FVector Impact, bool bLethal)
+{
+	if (!InShooter) { return; }
+	Shooter = InShooter;
+	const IFTBWorldQuery* Q = Query();
+	const float Flight = Q && Q->FTB_GetConfig() ? Q->FTB_GetConfig()->CounterBatteryFlightSeconds : 3.2f;
+	SpottedUntil = FMath::Max(SpottedUntil, FTB::Now(this) + Flight + 2.5f);
+}
+
+void UFTBHUDWidget::HandleObserverHit(int32 Health, int32 MaxHealth, FVector Impact, AActor* InShooter)
+{
+	HurtAlpha = 1.0f;
+	HealthHit = 1.0f;
+	Vignette = 1.0f;
+	if (InShooter)
+	{
+		Shooter = InShooter;
+		SpottedUntil = FMath::Max(SpottedUntil, FTB::Now(this) + 3.0f);
+	}
+	if (Health > 0)
+	{
+		ShowBanner(LOCTEXT("HitTitle", "HIT"), Health == 1 ? LOCTEXT("HitLast", "One more and the post is lost   ·   move") : LOCTEXT("HitSub", "Shrapnel   ·   get off this post"), Style->Danger, 2.0f);
+	}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -786,10 +889,55 @@ void UFTBHUDWidget::UpdateReadouts(float Dt)
 	for (UWidget* P : CornerPanels) { P->SetRenderOpacity(Corner); }
 
 	// Bridge ETA: calm until the last 15 s.
-	const float Eta = Q->FTB_GetBridgeEta();
+	// The clock is the lead live tank's time to the bridge, so killing the lead tank pushes it back (user 2026-11-22: "you
+	// can't match up the timings?" - 00:55 jumped to 01:14 on the winning kill). In play a jump is named on the kill
+	// banner ("+19 s to the bridge") and the clock flashes; at the end the clock freezes at its last in-play value.
+	const float TrueEta = Q->FTB_GetBridgeEta();
+	if (State == EFTBState::Active)
+	{
+		if (EtaShown >= 0.0f && TrueEta > EtaShown + 2.0f)
+		{
+			EtaGainPop = 1.0f;
+			UE_LOG(LogFTB, Log, TEXT("[FTB] Bridge clock pushed back %s -> %s (lead tank down)"), *Clock(EtaShown).ToString(), *Clock(TrueEta).ToString());
+			if (KillBannerAt > 0.0f && FTB::Now(this) - KillBannerAt < 1.0f)
+			{
+				BannerSub->SetText(FText::Format(LOCTEXT("KillGain", "{0}   ·   +{1} s to the bridge"), KillBannerBase, FText::AsNumber(FMath::RoundToInt(TrueEta - EtaShown))));
+			}
+		}
+		EtaShown = TrueEta;
+	}
+	else if (!bEnd)
+	{
+		EtaShown = TrueEta;
+	}
+	EtaGainPop = FMath::Max(0.0f, EtaGainPop - Dt * 1.2f);
+	const float Eta = EtaShown >= 0.0f ? EtaShown : TrueEta;
 	EtaText->SetText(Clock(Eta));
 	const bool bUrgent = State == EFTBState::Active && Eta <= 15.0f;
-	EtaText->SetColorAndOpacity(FSlateColor(bUrgent ? Style->Danger : Style->Text));
+	EtaText->SetColorAndOpacity(FSlateColor(FMath::Lerp(bUrgent ? Style->Danger : Style->Text, Style->Accent, EtaGainPop)));
+	EtaText->SetRenderTransformPivot(FVector2D(1.0f, 0.5f));
+	EtaText->SetRenderScale(FVector2D(1.0f + 0.12f * EtaGainPop));
+
+	// Health pips: full ones in text colour, lost ones as empty track; the pip just lost flashes, the row jolts.
+	HealthHit = FMath::Max(0.0f, HealthHit - Dt * 1.2f);
+	const int32 MaxHp = FMath::Clamp(Q->FTB_GetMaxHealth(), 1, HealthPips.Num());
+	const int32 Hp = FMath::Clamp(Q->FTB_GetHealth(), 0, MaxHp);
+	const float LowPulse = (Hp == 1 && State == EFTBState::Active) ? 0.5f + 0.5f * FMath::Sin(StateAge * 6.0f) : 0.0f;
+	for (int32 i = 0; i < HealthPips.Num(); ++i)
+	{
+		UImage* Pip = HealthPips[i];
+		Pip->SetVisibility(i < MaxHp ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Collapsed);
+		const bool bFull = i < Hp;
+		const bool bJustLost = !bFull && HealthHit > 0.0f;
+		FLinearColor C = bFull ? FMath::Lerp(Style->Text, Style->Accent, LowPulse) : Style->Track;
+		if (bJustLost) { C = FMath::Lerp(Style->Track, Style->Accent, HealthHit); }
+		Pip->SetColorAndOpacity(C);
+		Pip->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
+		Pip->SetRenderScale(FVector2D(1.0f + (bJustLost ? 0.35f * HealthHit : 0.0f)));
+	}
+	const float Jolt = HealthHit * HealthHit * 7.0f;
+	HealthRow->SetRenderTranslation(FVector2D(FMath::Sin(StateAge * 70.0f) * Jolt, 0.0f));
+	HealthLabel->SetColorAndOpacity(FSlateColor(FMath::Lerp(Style->TextDim, Style->Text, FMath::Max(HealthHit, LowPulse))));
 
 	// Stopwatch + range.
 	WatchFlashAlpha = FMath::Max(0.0f, WatchFlashAlpha - Dt * 4.0f);
@@ -813,6 +961,13 @@ void UFTBHUDWidget::UpdateReadouts(float Dt)
 		RangeText->SetColorAndOpacity(FSlateColor(Style->TextDim));
 	}
 	WatchText->SetRenderScale(FVector2D(1.0f + 0.06f * WatchFlashAlpha));
+	// Transient stopwatch plate: in while timing and for WatchHold after the stop.
+	WatchHold = FMath::Max(0.0f, WatchHold - Dt);
+	// Hidden while running between posts (2026-11-22 take: the last reading hung on screen through the run).
+	const bool bWatchShown = !bEnd && State == EFTBState::Active && !(O && O->Obs_IsRunning()) && ((O && O->Obs_IsWatchRunning()) || WatchHold > 0.0f);
+	WatchAlpha = FMath::FInterpConstantTo(WatchAlpha, bWatchShown ? 1.0f : 0.0f, Dt, 1.0f / FMath::Max(Style->FadeSeconds, 0.05f));
+	WatchPanel->SetRenderOpacity(WatchAlpha);
+	WatchPanel->SetRenderTranslation(FVector2D(0.0f, 12.0f * FMath::Square(1.0f - WatchAlpha)));
 
 	// Post chip: name + calls left; red when traced.
 	const UFTBRadioTraceComponent* Trace = Pawn ? Pawn->FindComponentByClass<UFTBRadioTraceComponent>() : nullptr;
@@ -863,7 +1018,7 @@ void UFTBHUDWidget::UpdateReadouts(float Dt)
 		const float Bearing = FRotator::ClampAxis(90.0f - O->Obs_GetView().Yaw);
 		BearingText->SetText(FText::FromString(FString::Printf(TEXT("%03d°"), FMath::RoundToInt(Bearing) % 360)));
 	}
-	BearingText->SetRenderOpacity(Ret * 0.8f);
+	BearingText->SetRenderOpacity(0.0f); // minimal HUD: the bare bearing number is gone (it named nothing the player uses)
 	KillPop = FMath::Max(0.0f, KillPop - Dt * 3.0f);
 }
 
@@ -1044,15 +1199,28 @@ void UFTBHUDWidget::UpdateTags(float Dt)
 	{
 		if (!T.bUsed) { continue; }
 		const float Left = T.ImpactTime - Now;
-		if (Left <= 0.0f || !bPlay) { T.bUsed = false; T.Tag.Box->SetRenderOpacity(0.0f); continue; }
-		T.Tag.Text->SetText(FText::AsNumber(FMath::CeilToInt(Left)));
-		PinTag(T.Tag, T.Target + FVector(0, 0, 1200), 1.0f, 14.0f, 100);
+		// Minimal HUD: no bare countdown number over the ring (the ring itself marks the shell); the tag stays hidden.
+		if (Left <= 0.0f || !bPlay) { T.bUsed = false; }
+		T.Tag.Box->SetRenderOpacity(0.0f);
 	}
 
-	// Bridge: always marked, brighter as the column closes.
+	// The tank that fired at you: marked until its round has landed and a moment after.
+	AActor* ShooterActor = Shooter.Get();
+	if (bPlay && ShooterActor && Now < SpottedUntil)
+	{
+		SpottedTag.Text->SetText(LOCTEXT("SpottedTag", "SPOTTED YOU"));
+		const float Pulse = 0.75f + 0.25f * FMath::Abs(FMath::Sin(Now * 5.0f));
+		PinTag(SpottedTag, ShooterActor->GetActorLocation() + FVector(0, 0, 900), Pulse * FMath::Clamp((SpottedUntil - Now) / 0.6f, 0.0f, 1.0f), 0.0f, 110);
+	}
+	else
+	{
+		SpottedTag.Box->SetRenderOpacity(0.0f);
+	}
+
+	// Bridge: marked only in the last 30 s, fading in as the column closes (minimal HUD).
 	BridgeTag.Text->SetText(LOCTEXT("BridgeTag", "BRIDGE"));
 	const float Eta = Q->FTB_GetBridgeEta();
-	PinTag(BridgeTag, Q->FTB_GetBridgeLocation() + FVector(0, 0, 900), bPlay ? FMath::Lerp(0.7f, 1.0f, FMath::Clamp(1.0f - Eta / 30.0f, 0.0f, 1.0f)) : 0.0f, 0.0f, 60);
+	PinTag(BridgeTag, Q->FTB_GetBridgeLocation() + FVector(0, 0, 900), bPlay ? FMath::Clamp((30.0f - Eta) / 5.0f, 0.0f, 1.0f) : 0.0f, 0.0f, 60);
 
 	// Wrecks.
 	TArray<FVector> Wrecks;
@@ -1060,7 +1228,10 @@ void UFTBHUDWidget::UpdateTags(float Dt)
 	for (int32 i = 0; i < WreckTags.Num(); ++i)
 	{
 		WreckTags[i].Text->SetText(LOCTEXT("WreckTag", "WRECK"));
-		PinTag(WreckTags[i], Wrecks.IsValidIndex(i) ? Wrecks[i] + FVector(0, 0, 700) : FVector::ZeroVector, (bPlay && Wrecks.IsValidIndex(i)) ? 0.7f : 0.0f, 0.0f, 30, 0.9f);
+		// Only the newest wreck is labelled (user, 2026-11-19: two WRECK tags stacked on each other); older wrecks keep
+		// their smoke, which already marks them.
+		// Minimal HUD (2026-11-21): no wreck labels at all; the burning smoke marks every wreck.
+		WreckTags[i].Box->SetRenderOpacity(0.0f);
 	}
 
 	// Posts: shown while moving or right after being traced.
@@ -1098,9 +1269,60 @@ void UFTBHUDWidget::UpdateFeedback(float Dt)
 	{
 		V = FMath::Max(V, 0.12f + 0.08f * FMath::Sin(StateAge * 4.0f));
 	}
+	// Wounded: a lasting red edge replaces the health pips (minimal HUD). One hit = faint, last hit = breathing.
+	if (Q && Q->FTB_GetState() == EFTBState::Active)
+	{
+		const int32 MaxHp = FMath::Max(1, Q->FTB_GetMaxHealth());
+		const int32 Hp = FMath::Clamp(Q->FTB_GetHealth(), 0, MaxHp);
+		// Only the last hit point keeps a (faint, breathing) red edge; after an earlier hit the edge fades with the hit
+		// flash (2026-11-22 take: a lasting edge tinted the whole second half of the film).
+		if (Hp <= 1 && MaxHp > 1)
+		{
+			V = FMath::Max(V, 0.12f + 0.06f * FMath::Abs(FMath::Sin(StateAge * 3.0f)));
+		}
+	}
 	for (UImage* I : VignetteImages) { I->SetRenderOpacity(V); }
+	HurtAlpha = FMath::Max(0.0f, HurtAlpha - Dt * 2.2f);
+	HurtFlash->SetRenderOpacity(HurtAlpha * HurtAlpha);
+	UpdateShooterArrow(Dt);
 	const IFTBObserver* Obs = Observer();
 	FadeImage->SetRenderOpacity(Obs ? Obs->Obs_GetFadeAlpha() : 0.0f);
+}
+
+void UFTBHUDWidget::UpdateShooterArrow(float Dt)
+{
+	const IFTBWorldQuery* Q = Query();
+	APlayerController* PC = GetOwningPlayer();
+	AActor* ShooterActor = Shooter.Get();
+	const float Now = FTB::Now(this);
+	float Alpha = 0.0f;
+	if (Q && PC && PC->PlayerCameraManager && ShooterActor && Q->FTB_GetState() == EFTBState::Active && Now < SpottedUntil)
+	{
+		const float ViewportScale = FMath::Max(UWidgetLayoutLibrary::GetViewportScale(this), KINDA_SMALL_NUMBER);
+		const FVector2D View = UWidgetLayoutLibrary::GetViewportSize(this) / ViewportScale;
+		const FVector Target = ShooterActor->GetActorLocation() + FVector(0, 0, 300);
+		FVector2D Screen;
+		const bool bProjected = UGameplayStatics::ProjectWorldToScreen(PC, Target, Screen, false);
+		const FVector2D Local = Screen / ViewportScale;
+		const bool bOnScreen = bProjected && Local.X > 40.0f && Local.X < View.X - 40.0f && Local.Y > 40.0f && Local.Y < View.Y - 40.0f;
+		if (!bOnScreen)
+		{
+			// Direction in camera space (right, down), so it also works when the tank is behind the view.
+			const FVector Rel = PC->PlayerCameraManager->GetCameraRotation().UnrotateVector(Target - PC->PlayerCameraManager->GetCameraLocation());
+			FVector2D Dir(Rel.Y, -Rel.Z * 0.6f);
+			if (Dir.SizeSquared() < 1.0f) { Dir = FVector2D(0.0f, 1.0f); }
+			Dir.Normalize();
+			const FVector2D Half = View * 0.5f - FVector2D(110.0f, 120.0f);
+			const float Reach = FMath::Min(Half.X / FMath::Max(FMath::Abs(Dir.X), 0.001f), Half.Y / FMath::Max(FMath::Abs(Dir.Y), 0.001f));
+			if (UCanvasPanelSlot* S = Cast<UCanvasPanelSlot>(ShooterArrow->Slot))
+			{
+				S->SetPosition(View * 0.5f + Dir * Reach);
+			}
+			ShooterArrow->SetRenderTransformAngle(FMath::RadiansToDegrees(FMath::Atan2(Dir.Y, Dir.X)));
+			Alpha = (0.7f + 0.3f * FMath::Abs(FMath::Sin(Now * 6.0f))) * FMath::Clamp((SpottedUntil - Now) / 0.6f, 0.0f, 1.0f);
+		}
+	}
+	ShooterArrow->SetRenderOpacity(Alpha);
 }
 
 #undef LOCTEXT_NAMESPACE

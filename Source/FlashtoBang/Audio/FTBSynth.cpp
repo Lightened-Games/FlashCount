@@ -516,6 +516,44 @@ bool FTBSynth::SaveWav(const FString& Path, const FBuffer& Samples)
 	return FFileHelper::SaveArrayToFile(Out, *Path);
 }
 
+FBuffer FTBSynth::BatteryReport(int32 Seed)
+{
+	// Two guns of the battery, 0.18 s apart, heard from ~3 km behind the ridge: all body, no crack.
+	FBuffer B = Make(2.4f);
+	for (int32 Gun = 0; Gun < 2; ++Gun)
+	{
+		const FBuffer G = Rumble(2.2f, 3000.0f, 0.5f, Seed + Gun * 13, 1.2f);
+		const int32 Offset = FMath::RoundToInt(Gun * 0.18f * SampleRate);
+		for (int32 i = 0; i < G.Num() && Offset + i < B.Num(); ++i)
+		{
+			B[Offset + i] += G[i] * (Gun == 0 ? 1.0f : 0.8f);
+		}
+	}
+	AddEcho(B, 0.6f, 0.3f, 220.0f);
+	for (float& V : B) { V = Sat(V * 1.3f); }
+	Normalize(B, 0.5f);
+	return B;
+}
+
+FBuffer FTBSynth::Tinnitus(float Seconds)
+{
+	FBuffer B = Make(Seconds);
+	FRandomStream R(17);
+	FOnePole LP;
+	for (int32 i = 0; i < B.Num(); ++i)
+	{
+		const float T = TimeOf(i);
+		const float U = T / Seconds;
+		const float Beat = 0.75f + 0.25f * FMath::Sin(UE_TWO_PI * 2.3f * T);
+		const float Tone = FMath::Sin(UE_TWO_PI * 3700.0f * T) * 0.8f + FMath::Sin(UE_TWO_PI * 3706.0f * T) * 0.2f;
+		const float Hiss = LP.Process(R.FRandRange(-1.0f, 1.0f), 5000.0f) * 0.12f;
+		const float Env = FMath::Min(1.0f, T / 0.03f) * FMath::Square(1.0f - U);
+		B[i] = (Tone * Beat + Hiss) * Env;
+	}
+	Normalize(B, 0.32f);
+	return B;
+}
+
 void FTBSynth::ExportAll(const FString& Directory)
 {
 	IFileManager::Get().MakeDirectory(*Directory, true);
@@ -541,6 +579,8 @@ void FTBSynth::ExportAll(const FString& Directory)
 		{ TEXT("FTB_Defeat"), Defeat() },
 		{ TEXT("FTB_Binoculars_Up"), BinocularsUp(true) },
 		{ TEXT("FTB_Kill_Confirm"), KillConfirm() },
+		{ TEXT("FTB_Battery_Report"), BatteryReport(5) },
+		{ TEXT("FTB_Tinnitus"), Tinnitus(3.0f) },
 		{ TEXT("FTB_Wind_Loop"), WindBed(12.0f, 11) },
 		{ TEXT("FTB_Engine_Loop"), EngineBed(6.0f, 12) },
 	};
